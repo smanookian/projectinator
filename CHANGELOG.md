@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Reports** (sidebar → Reports, or the project menu), three tabs, `←/→` or `1 2 3`:
+  - **Forecast:** build time left, when it would be done, what's still to spend and the
+    project's total, each with an 80% range, and the chance of crossing the budget cap. The range
+    is learned from how far this project's finished tasks were off their estimates (retries
+    included); before three tasks have finished it's a rough one.
+  - **Burn-up:** tasks done against the backlog's size, so work added along the way shows as the
+    scope line rising instead of progress stalling.
+  - **Cost:** spend by epic, role and model, and how much of it went on rework (fix rounds,
+    escalations, reruns).
+- Each task run now records when it started and ended, and the backlog when each task joined it.
+
 ## 0.30.0 — 2026-12-29
 
 ### Added

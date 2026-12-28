@@ -48,6 +48,9 @@ export interface BuildState {
   /** The team (role → model) the project builds with, saved at its first build so a resume or
    *  a change keeps the same models. Missing on older projects: today's team, saved then. */
   registry?: RegistryEntry[];
+  /** Task id → how many outcomes existed when it joined the backlog (the burn-up's scope line).
+   *  Stamped on every save (stampScope). */
+  scopeAt?: Record<string, number>;
 }
 
 export function newBuildState(id: string, tasks: Task[], idea?: string, mode?: "auto" | "approval"): BuildState {
@@ -55,7 +58,22 @@ export function newBuildState(id: string, tasks: Task[], idea?: string, mode?: "
 }
 
 export function saveState(state: BuildState, path: string): void {
+  stampScope(state);
   writeFileSync(path, JSON.stringify(state, null, 2) + "\n");
+}
+
+/** Record when each task joined the backlog, the first time a save sees it. A task that has
+ *  already run (states from before this field, or a task added mid-build and saved at the end)
+ *  joined no later than its first attempt, or the start of the first sprint that planned it. */
+export function stampScope(state: BuildState): Record<string, number> {
+  const at = (state.scopeAt ??= {});
+  for (const t of state.tasks) {
+    if (at[t.id] !== undefined) continue;
+    const first = state.outcomes.findIndex((o) => o.taskId === t.id);
+    const sprint = state.sprints?.find((s) => s.taskIds.includes(t.id))?.outcomeStart;
+    at[t.id] = Math.min(first >= 0 ? first : state.outcomes.length, sprint ?? state.outcomes.length);
+  }
+  return at;
 }
 
 export function loadState(path: string): BuildState | undefined {

@@ -40,6 +40,10 @@ export const KEY_GROUPS: { title: string; keys: { keys: string; label: string }[
     { keys: "r", label: "remove a task that hasn't started" },
     { keys: "x", label: "stop after the running tasks" },
   ] },
+  { title: "Reports and sprints", keys: [
+    { keys: "←→ / h l", label: "next report / sprint" },
+    { keys: "1 2 3", label: "forecast · burn-up · cost" },
+  ] },
   { title: "Transcripts and diffs", keys: [
     { keys: "↑↓ / j k", label: "scroll" },
     { keys: "PgUp PgDn ^u ^d", label: "page" },

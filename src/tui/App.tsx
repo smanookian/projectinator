@@ -2,7 +2,8 @@
 // Dead simple: type what you want, confirm the cost, watch it build.
 
 import { join } from "node:path";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Reports, REPORT_TABS, type ReportTab } from "./Reports.js";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { Spinner, StatusMessage } from "@inkjs/ui";
 import InkSpinner from "ink-spinner"; // a Text-based spinner, safe as an inline glyph inside <Text>
@@ -65,6 +66,7 @@ import {
   undoLastTask,
   projectRetro,
   projectSprints,
+  projectReports,
   getRetroNarrative,
   availableUpgrades,
   autoUpgrade,
@@ -99,7 +101,7 @@ const verdictLabel = (v: Verdict, capability: Capability): "PASS" | "PASS*" | "F
   !v.passed ? "FAIL" : v.runtimeChecked || capability !== "test" ? "PASS" : "PASS*";
 
 type Phase =
-  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "confirmDelete" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
+  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "confirmDelete" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
   | "idea" | "change" | "stack" | "assessing" | "intake" | "planMode" | "council" | "approveEpics" | "planning" | "plan" | "board" | "building" | "done" | "error" | "setCap";
 
 /** Wizard steps, small prompts and Settings float as a dialog over the last page. */
@@ -114,13 +116,13 @@ const DIALOG_PHASES: Partial<Record<Phase, true>> = {
 /** Pages the sidebar can take focus on and navigate away from — not mid-build, not while a
  *  board editor or other text field owns the keyboard. */
 const NAV_PHASES: Partial<Record<Phase, true>> = {
-  setup: true, home: true, projects: true, projectActions: true, kanban: true, burndown: true, retro: true,
+  setup: true, home: true, projects: true, projectActions: true, kanban: true, burndown: true, reports: true, retro: true,
   history: true, diff: true, transcripts: true, transcript: true, preview: true, templates: true, myTemplates: true,
 };
 
 /** Pages that belong to the open project — the main pane's title names it. */
 const PROJECT_PAGES: Partial<Record<Phase, true>> = {
-  projectActions: true, kanban: true, burndown: true, retro: true, history: true,
+  projectActions: true, kanban: true, burndown: true, reports: true, retro: true, history: true,
   diff: true, transcripts: true, transcript: true, preview: true,
 };
 
@@ -145,6 +147,7 @@ export default function App(): React.ReactElement {
   const [steer, setSteer] = useState<null | { kind: "add"; text: string; busy?: boolean; error?: string } | { kind: "remove" }>(null);
   const [paused, setPaused] = useState(false);
   const [sprintIx, setSprintIx] = useState<number | null>(null); // burndown screen: which sprint (null = latest)
+  const [reportTab, setReportTab] = useState<ReportTab>(0);
   // Tasks injected mid-build. Kept apart from `plan`: the build effect re-runs when `plan`
   // changes, which would restart the build. Merged in for the board and the add-prompt.
   const [extraTasks, setExtraTasks] = useState<Task[]>([]);
@@ -246,6 +249,8 @@ export default function App(): React.ReactElement {
   useEffect(refreshUpgrades, [providers]);
   const isDialog = !!DIALOG_PHASES[phase];
   const pagePhase = isDialog ? page : phase;
+  // The forecast replays the backlog a thousand times: compute once per project state, not per frame.
+  const reports = useMemo(() => (pagePhase === "reports" && selected ? projectReports(selected.dir) : null), [pagePhase, selected]);
   const sidebarFits = termCols >= SIDEBAR_MIN_COLS;
   const showSidebar = sidebarFits && !sidebarHidden;
   const sidebarFocused = sidebarFocus && showSidebar && !!NAV_PHASES[phase];
@@ -315,6 +320,7 @@ export default function App(): React.ReactElement {
       case "transcript": setTranscript(null); return setPhase("transcripts");
       case "retro": return setPhase("projectActions");
       case "burndown": return setPhase("projectActions");
+      case "reports": return setPhase("projectActions");
       case "find": return setPhase(page);
       case "models": return setPhase(page);
       case "update": return setPhase(page);
@@ -389,6 +395,12 @@ export default function App(): React.ReactElement {
     if (key.escape || ((key.backspace || key.delete) && !typing)) {
       if (phase === "building" && steer) return setSteer(null);
       goBack();
+    }
+    if (phase === "reports") {
+      const n = REPORT_TABS.length;
+      if (key.leftArrow || input === "h") return setReportTab((t) => ((t + n - 1) % n) as ReportTab);
+      if (key.rightArrow || input === "l") return setReportTab((t) => ((t + 1) % n) as ReportTab);
+      if (/^[1-3]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
     }
     if (phase === "burndown" && selected && (key.leftArrow || key.rightArrow || input === "h" || input === "l")) {
       const n = projectSprints(selected.dir)?.sprints.length ?? 0;
@@ -645,6 +657,7 @@ export default function App(): React.ReactElement {
     else if (i.value === "transcripts") { setFlash(""); setPhase("transcripts"); }
     else if (i.value === "retro") { setFlash(""); setNarr({ loading: false, text: getRetroNarrative(selected.dir) ?? "", error: "" }); setPhase("retro"); }
     else if (i.value === "burndown") { setFlash(""); setPhase("burndown"); }
+    else if (i.value === "reports") { setFlash(""); setPhase("reports"); }
     else if (i.value === "scripts") {
       setAllowInstallScripts(selected.dir, !selected.state.allowInstallScripts);
       reselect(selected.dir);
@@ -758,6 +771,7 @@ export default function App(): React.ReactElement {
       { label: "Overview", value: "page:overview", current: pagePhase === "projectActions" },
       { label: "Board", value: "page:kanban", current: pagePhase === "kanban" },
       { label: "Sprints", value: "page:burndown", current: pagePhase === "burndown" },
+      { label: "Reports", value: "page:reports", current: pagePhase === "reports" },
       { label: "Retro", value: "page:retro", current: pagePhase === "retro" },
       { label: "History", value: "page:history", current: pagePhase === "history" || pagePhase === "diff" },
       { label: "Transcripts", value: "page:transcripts", current: pagePhase === "transcripts" || pagePhase === "transcript" },
@@ -1023,6 +1037,7 @@ export default function App(): React.ReactElement {
         { label: "Preview in browser (live server, auto-reload)", value: "preview" },
       ] },
       { title: "Reports", items: [
+        { label: "Forecast, burn-up & cost (when it's done, scope, where the money went)", value: "reports" },
         { label: "Retro (build summary)", value: "retro" },
         { label: "Sprints & burndown (velocity, progress, spend)", value: "burndown" },
         { label: "History (per-task commits)", value: "history" },
@@ -1360,6 +1375,14 @@ export default function App(): React.ReactElement {
           />
         </Box>
       </Box>
+    );
+  }
+
+  if (phase === "reports" && selected) {
+    return (
+      <Panel title={`Reports — ${selected.idea}`}>
+        {reports ? <Reports reports={reports} tab={reportTab} width={termCols - 4} rows={termRows - 4} /> : <Text color={C.textMuted}>No build data yet.</Text>}
+      </Panel>
     );
   }
 

@@ -93,8 +93,9 @@ export interface RunOptions {
   onProgress?: (event: OrchestratorEvent) => void;
   /** Prior outcomes to resume from (append-only record). Their tasks are skipped. */
   seedOutcomes?: TaskOutcome[];
-  /** Called after each task settles, with the full record + running total, for persistence. */
-  onCheckpoint?: (outcomes: TaskOutcome[], totalCost: number) => void;
+  /** After each outcome, for persistence: the record so far, the spend, and the live backlog (steering can add
+   *  or remove tasks mid-build). */
+  onCheckpoint?: (outcomes: TaskOutcome[], totalCost: number, tasks: Task[]) => void;
   /** Max tasks to run at once. 1 (default) = sequential. >1 runs independent tasks in parallel. */
   concurrency?: number;
   /** Optional human gate before development begins (design done → dev). Resolve "stop" to halt. */
@@ -183,7 +184,7 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
   let haltReason: string | undefined;
 
   const emit = opts.onProgress ?? (() => {});
-  const checkpoint = () => opts.onCheckpoint?.(record, round2(running));
+  const checkpoint = () => opts.onCheckpoint?.(record, round2(running), ordered);
 
   let ordered: Task[];
   try {
@@ -199,13 +200,14 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
     emit({ type: "task_start", task, round, provider: decision.provider, modelId: decision.model.id });
     const contextText = contextOverride ?? gatherContext(task, outcomes);
     const meta = { taskId: task.id, capability: task.capability, provider: decision.provider, modelId: decision.model.id, round };
+    const startedAt = Date.now();
     let outcome: TaskOutcome;
     try {
-      outcome = { ...(await execute({ task, decision, contextText, round, limits: policy.taskLimits, workspace })), ...meta };
+      outcome = { ...(await execute({ task, decision, contextText, round, limits: policy.taskLimits, workspace })), ...meta, startedAt, endedAt: Date.now() };
     } catch (e) {
       if (!(e instanceof TaskLimitError)) throw e;
       // Limit breach: bill what was spent, record the failure, halt the build.
-      outcome = { finalText: "", files: [], cost: e.costSoFar, error: e.message, ...meta };
+      outcome = { finalText: "", files: [], cost: e.costSoFar, error: e.message, ...meta, startedAt, endedAt: Date.now() };
       running += outcome.cost;
       record.push(outcome);
       halted = true;

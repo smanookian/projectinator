@@ -148,6 +148,7 @@ every feature the idea asked for. Each opens by double-clicking `index.html`; no
 | 🔭 **Auto-scout** | `projectinator scout`: live price drift, new models from routed vendors, proposed registry diff — human applies. |
 | 🎨 **Themes & layout** | Same look as [Musinator](https://github.com/smanookian/musinator): a sidebar with your projects and pages (`tab` to focus it, on terminals ≥110 columns), bordered panes with title bars, `→` selection, floating dialogs for Settings and the new-build wizard, one status bar. 22 themes (Catppuccin, Tokyo Night, Rosé Pine, Gruvbox, Nord…) plus **Match Omarchy**, which follows your Omarchy theme live. Every theme passes a contrast check. Nerd Font role icons with an ASCII fallback. Settings → Appearance. |
 | 🏃 **Sprints** | Each run is a sprint: planned/done/retries/cost/time per sprint, velocity, per-sprint burndown. |
+| 🔮 **Reports** | Forecast (time left, finish time, cost to come, each with an 80% range learned from the project, and the chance of crossing the cap), burn-up with a scope line, and cost by epic, role and model with rework. |
 | 🪜 **Escalation ladder** | Fix rounds (tier-bumped) → Designer re-spec → PM splits the task. Each rung once; caps apply. |
 | 🎛 **Steer mid-build** | `p` pause/resume · `a` add work (PM plans it into the backlog) · `r` remove an unstarted task · `x` stop after running tasks. |
 | ⚡ **Parallel code** | Opt-in: independent code tasks build at once in git worktrees, merged back per task; a conflict costs one serial re-run. |

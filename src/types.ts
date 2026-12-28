@@ -217,6 +217,9 @@ export interface TaskOutcome extends RoleResult {
   provider: Provider;
   modelId: string;
   round: number;
+  /** Epoch ms the attempt started and ended (absent on outcomes from before 0.31). */
+  startedAt?: number;
+  endedAt?: number;
 }
 
 /** Which code tasks get a Reviewer pass. Reviews read the code, so their cost grows with the

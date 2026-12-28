@@ -24,6 +24,10 @@ import { initRepo, commitTask, undoLastCommit, history as gitHistory, remoteUrl,
 import { startChangeBranch } from "../github.js";
 import { computeRetro, type RetroReport } from "../retro.js";
 import { computeSprints, type SprintSummary } from "../sprints.js";
+import { computeForecast, type Forecast, type ForecastSample, type ForecastTask } from "../forecast.js";
+import { computeBurnup, type Burnup } from "../burnup.js";
+import { computeBreakdown, type CostBreakdown } from "../breakdown.js";
+import { expectedDurationMs } from "../calibration.js";
 import type { Candidate } from "../bakeoff.js";
 import { narrateRetro } from "../narrate.js";
 import { decomposeIdea } from "../pm.js";
@@ -654,6 +658,63 @@ export function projectSprints(dir: string): SprintSummary | null {
   return state ? computeSprints(state) : null;
 }
 
+export interface ProjectReports {
+  forecast: Forecast;
+  burnup: Burnup;
+  breakdown: CostBreakdown;
+  budgetCap: number;
+  spent: number;
+}
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)] : undefined;
+};
+
+/** Forecast, burn-up and cost breakdown for a project (null without a build state). The forecast
+ *  prices what's left with the project's own team, and runs it with today's concurrency. */
+export function projectReports(dir: string): ProjectReports | null {
+  const state = loadState(join(dir, "build-state.json"));
+  if (!state) return null;
+  const prefs = getPrefs();
+  const registry = projectRegistry(state, availableProviders());
+  const policy = { ...DEFAULT_POLICY, backendMode: "api" as const };
+  const estimate = (t: Task) => {
+    const d = route(t, { policy, registry });
+    return { estCost: d.cost, estMs: expectedDurationMs(t.capability, t.difficulty, d.model.id) };
+  };
+  const done = completedIds(state);
+  const history: (ForecastSample & { capability: Capability })[] = state.tasks.filter((t) => done.has(t.id)).map((t) => {
+    const runs = state.outcomes.filter((o) => o.taskId === t.id);
+    const timed = runs.every((o) => o.startedAt && o.endedAt);
+    return {
+      ...estimate(t),
+      capability: t.capability,
+      cost: runs.reduce((n, o) => n + o.cost, 0),
+      ms: timed ? runs.reduce((n, o) => n + o.endedAt! - o.startedAt!, 0) : undefined,
+    };
+  });
+  // No timed run of a task's kind on its model yet: this project's own timings stand in, and
+  // for runs from before tasks were timed, its sprints' wall clock per run.
+  const ended = (state.sprints ?? []).filter((s) => s.endedAt && s.startedAt && s.outcomeEnd! > s.outcomeStart);
+  const runs = ended.reduce((n, s) => n + s.outcomeEnd! - s.outcomeStart, 0);
+  const perRun = runs ? ended.reduce((n, s) => n + s.endedAt! - s.startedAt, 0) / runs : undefined;
+  const msOf = (c: Capability) => median(history.filter((h) => h.capability === c && h.ms).map((h) => h.ms!)) ?? median(history.filter((h) => h.ms).map((h) => h.ms!)) ?? perRun;
+  const remaining: ForecastTask[] = state.tasks.filter((t) => !done.has(t.id)).map((t) => {
+    const e = estimate(t);
+    return { id: t.id, capability: t.capability, dependsOn: t.dependsOn, estCost: e.estCost, estMs: e.estMs ?? msOf(t.capability) };
+  });
+  const budgetCap = state.budgetCapUSD ?? prefs.budgetCapUSD;
+  const spent = state.outcomes.reduce((n, o) => n + o.cost, 0);
+  return {
+    forecast: computeForecast({ remaining, history, concurrency: prefs.concurrency, parallelCode: prefs.parallelCode, spent, budgetCap, draws: 1000 }),
+    burnup: computeBurnup(state),
+    breakdown: computeBreakdown(state),
+    budgetCap,
+    spent,
+  };
+}
+
 /** Cached AI retro narrative for a project (null if never generated). */
 export function getRetroNarrative(dir: string): string | null {
   return loadState(join(dir, "build-state.json"))?.retroNarrative ?? null;
@@ -1028,7 +1089,8 @@ export function startBuild(
     onGate: opts.onGate,
     isolate,
     onProgress,
-    onCheckpoint: (outcomes, totalCost) => {
+    onCheckpoint: (outcomes, totalCost, tasks) => {
+      state.tasks = [...tasks]; // the live backlog, so mid-build additions join the scope when they happen
       state.outcomes = outcomes;
       state.totalCost = totalCost;
       saveState(state, statePath);
