@@ -10,6 +10,7 @@ import { PLAN_KEYS } from "./PlanBoard.js";
 export const KEY_GROUPS: { title: string; keys: { keys: string; label: string }[] }[] = [
   { title: "Everywhere", keys: [
     { keys: "?", label: "this help" },
+    { keys: "Ctrl-K / :", label: "command palette: search everything you can do" },
     { keys: "tab", label: "sidebar ⇄ page" },
     { keys: "\\", label: "hide / show the sidebar" },
     { keys: "Esc / Backspace", label: "back / close" },
@@ -17,7 +18,7 @@ export const KEY_GROUPS: { title: string; keys: { keys: string; label: string }[
   ] },
   { title: "Go to (from any page)", keys: [
     { keys: "N", label: "new build" },
-    { keys: "/", label: "find a project" },
+    { keys: "/", label: "find a project (on the board: filter the cards)" },
     { keys: "P", label: "all projects" },
     { keys: "H", label: "home" },
     { keys: "t", label: "themes" },

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.32.0 — 2026-12-29
+
+### Added
+- **Command palette:** `Ctrl-K` or `:` on any page. Type a few letters of what you want: go
+  somewhere, open a project, or run anything in the open project's menu (deploy, retro, export a
+  status report…). Enter runs it.
+- **Filter the board:** `/` on a board, then type. Only matching cards stay: by id, title, epic,
+  role, difficulty, status or note. Enter keeps the filter; `Esc` clears it.
+
+### Fixed
+- In search boxes (Find a project, and others), the arrow keys jumped back to the first result
+  after you had typed.
+
 ## 0.31.0 — 2026-12-29
 
 ### Added

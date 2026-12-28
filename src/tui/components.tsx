@@ -1,6 +1,6 @@
 // Shared TUI pieces + theme. Kept small and presentational.
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useCallback, useContext, useRef, useState, useEffect } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
 import Spinner from "ink-spinner";
 import { TextInput as UITextInput, PasswordInput, ProgressBar } from "@inkjs/ui";
@@ -176,7 +176,14 @@ export function TextField({
   placeholder?: string;
 }): React.ReactElement {
   const active = useInputActive();
-  return <UITextInput isDisabled={!active} defaultValue={value} placeholder={placeholder} onChange={onChange} onSubmit={() => onSubmit()} />;
+  // @inkjs/ui calls onChange from an effect that re-runs whenever the callback changes, and
+  // keeps calling it with the last typed text until the next edit. An inline callback (new
+  // every render) would fire on every render: after typing in a search box, each arrow key
+  // re-filtered the list and put the highlight back on the first row. One stable callback.
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  const stableChange = useCallback((v: string) => latest.current(v), []);
+  return <UITextInput isDisabled={!active} defaultValue={value} placeholder={placeholder} onChange={stableChange} onSubmit={() => onSubmit()} />;
 }
 
 /** Masked input for secrets. */

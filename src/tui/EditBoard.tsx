@@ -7,7 +7,7 @@
 import React, { useRef, useState } from "react";
 import { Box, Text, useInput, type Key } from "ink";
 import type { Capability, Difficulty, Task } from "../types.js";
-import { C, TextField, useInputActive } from "./components.js";
+import { C, ROLE_META, TextField, useInputActive } from "./components.js";
 import { TaskBoard } from "./TaskBoard.js";
 import { byColumn, columnOf, firstCard, type BoardTask, type Col } from "./Kanban.js";
 import { estimateTokens } from "../estimate.js";
@@ -16,7 +16,7 @@ const CAPS: Capability[] = ["plan", "design", "code", "review", "test", "ops"];
 const DIFFS: Difficulty[] = ["trivial", "low", "medium", "high"];
 
 type Prompt =
-  | { kind: "title" | "epic" | "deps" | "notes"; draft: string }
+  | { kind: "title" | "epic" | "deps" | "notes" | "filter"; draft: string }
   | { kind: "add"; draft: string }
   | { kind: "delete" };
 
@@ -26,8 +26,24 @@ const LABEL: Record<Prompt["kind"], string> = {
   deps: "Depends on (ids)",
   notes: "Note (yours only, never sent to the model)",
   add: "New task",
+  filter: "Filter",
   delete: "",
 };
+
+/** Cards matching every word of `query` (in the id, title, epic, role, difficulty, status or
+ *  note). Each card keeps the column it has on the whole board: a card whose dependency is
+ *  filtered out still sits in Backlog. */
+export function filterCards(view: BoardTask[], query: string): BoardTask[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return view;
+  const done = new Set(view.filter((t) => t.status === "done" || t.status === "skipped").map((t) => t.id));
+  return view
+    .map((t) => ({ ...t, column: columnOf(t, done) }))
+    .filter((t) => {
+      const text = [t.id, t.title, t.epic, ROLE_META[t.capability].label, t.difficulty, t.status, t.notes].filter(Boolean).join(" ").toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+}
 
 /** The edit keys every board answers, for the help screen. */
 export const BOARD_KEYS: { keys: string; label: string }[] = [
@@ -41,6 +57,7 @@ export const BOARD_KEYS: { keys: string; label: string }[] = [
   { keys: "D", label: "depends on" },
   { keys: "c / f", label: "next role / next difficulty" },
   { keys: "K / J", label: "move the card up / down" },
+  { keys: "/", label: "filter the cards (Esc clears)" },
 ];
 
 export function EditBoard({
@@ -78,6 +95,10 @@ export function EditBoard({
   const [selectedId, setSelectedId] = useState<string | undefined>(() => firstCard(view));
   const [prompt, setPromptState] = useState<Prompt | null>(null);
   const [message, setMessage] = useState("");
+  const [filter, setFilter] = useState("");
+  // While the filter is being typed it applies as you type.
+  const query = prompt?.kind === "filter" ? prompt.draft : filter;
+  const shown = filterCards(view, query);
   // The Enter that submits a prompt also reaches this board's handler in the same keypress;
   // without this it would run a mode key (the plan board builds on Enter).
   const justSubmitted = useRef(false);
@@ -118,7 +139,8 @@ export function EditBoard({
     justSubmitted.current = true;
     queueMicrotask(() => { justSubmitted.current = false; });
     const text = p.draft.trim();
-    if (p.kind === "add") {
+    if (p.kind === "filter") setFilter(text);
+    else if (p.kind === "add") {
       if (text) {
         const id = nextId();
         onChange([...tasks, { id, title: text, capability: "code", difficulty: "low", dependsOn: [], epic: selected?.epic || "General", estTokens: estimateTokens("code", "low") }]);
@@ -150,12 +172,17 @@ export function EditBoard({
       return;
     }
     if (prompt) {
-      if (key.escape) setPrompt(null);
+      if (key.escape) {
+        if (prompt.kind === "filter") setFilter(""); // Esc on the filter clears it
+        setPrompt(null);
+      }
       return; // the text field has the keyboard
     }
     if (justSubmitted.current) return;
+    if (filter && (key.escape || key.backspace || key.delete)) return setFilter(""); // first Esc clears the filter
     if (key.escape || key.backspace || key.delete) return onBack();
     setMessage("");
+    if (input === "/") return setPrompt({ kind: "filter", draft: filter });
     const handled = onKey?.(input, key, selected);
     if (typeof handled === "string") return setMessage(handled);
     if (handled) return;
@@ -195,13 +222,17 @@ export function EditBoard({
     <Text color={C.warn} wrap="truncate-end">{message}</Text>
   ) : notice ? (
     notice
+  ) : filter ? (
+    <Text color={C.textMuted} wrap="truncate-end">
+      <Text color={C.accent}>{`Filter: ${filter}`}</Text>{` · ${shown.length} of ${view.length} cards · / change · Esc clear`}
+    </Text>
   ) : (
     <Text color={C.textMuted} wrap="truncate-end">{footer}</Text>
   );
 
   return (
     <TaskBoard
-      tasks={view}
+      tasks={shown}
       selectedId={selectedId}
       onSelect={setSelectedId}
       maxPerCol={maxPerCol}

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import React, { useEffect, useMemo, useState } from "react";
 import { Reports, REPORT_TABS, type ReportTab } from "./Reports.js";
 import { ExportReport } from "./ExportReport.js";
+import { Palette, type PaletteItem } from "./Palette.js";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { Spinner, StatusMessage } from "@inkjs/ui";
 import InkSpinner from "ink-spinner"; // a Text-based spinner, safe as an inline glyph inside <Text>
@@ -102,7 +103,7 @@ const verdictLabel = (v: Verdict, capability: Capability): "PASS" | "PASS*" | "F
   !v.passed ? "FAIL" : v.runtimeChecked || capability !== "test" ? "PASS" : "PASS*";
 
 type Phase =
-  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "confirmDelete" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "exportReport" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
+  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "confirmDelete" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "exportReport" | "palette" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
   | "idea" | "change" | "stack" | "assessing" | "intake" | "planMode" | "council" | "approveEpics" | "planning" | "plan" | "board" | "building" | "done" | "error" | "setCap";
 
 /** Wizard steps, small prompts and Settings float as a dialog over the last page. */
@@ -111,7 +112,7 @@ const DIALOG_PHASES: Partial<Record<Phase, true>> = {
   council: true, approveEpics: true, planning: true, plan: true, setCap: true, rename: true,
   confirmDelete: true, addAsset: true, importProject: true, saveTemplate: true, importTemplate: true,
   tplActions: true, exportMenu: true, deployMenu: true, deploying: true, filterEpic: true, publish: true, find: true,
-  models: true, update: true, updateAsk: true, exportReport: true,
+  models: true, update: true, updateAsk: true, exportReport: true, palette: true,
 };
 
 /** Pages the sidebar can take focus on and navigate away from — not mid-build, not while a
@@ -324,6 +325,7 @@ export default function App(): React.ReactElement {
       case "burndown": return setPhase("projectActions");
       case "reports": return setPhase("projectActions");
       case "find": return setPhase(page);
+      case "palette": return setPhase(page);
       case "models": return setPhase(page);
       case "update": return setPhase(page);
       case "updateAsk": return setPhase(page);
@@ -348,7 +350,7 @@ export default function App(): React.ReactElement {
     phase === "idea" || phase === "change" || phase === "addAsset" || phase === "rename" || phase === "importProject" ||
     phase === "bakeoff" || phase === "intake" || phase === "setCap" || phase === "stack" ||
     phase === "saveTemplate" || phase === "importTemplate" || phase === "settings" ||
-    phase === "find" || ((phase === "kanban" || phase === "board") && boardTyping) || (phase === "building" && steer !== null) ||
+    phase === "find" || phase === "palette" || ((phase === "kanban" || phase === "board") && boardTyping) || (phase === "building" && steer !== null) ||
     (phase === "exportReport" && reportTyping);
   // Single-key jumps (N, /, P, H, t, S) work on pages — not mid-build, not in a dialog, not
   // while a text field has the keyboard.
@@ -367,6 +369,11 @@ export default function App(): React.ReactElement {
       return;
     }
     if (input === "?" && !typing && !isDialog) return setHelpOpen(true);
+    // The command palette: Ctrl-K or ":" on any page.
+    if (((key.ctrl && input === "k") || input === ":") && NAV_PHASES[phase] && !typing) {
+      setSidebarFocus(false);
+      return setPhase("palette");
+    }
     if (key.tab && showSidebar && NAV_PHASES[phase] && !typing) return setSidebarFocus((f) => !f);
     // \ shows / hides the sidebar (remembered), like an editor's side panel.
     if (input === "\\" && sidebarFits && !typing && !isDialog) {
@@ -381,7 +388,8 @@ export default function App(): React.ReactElement {
       const jump = (go: () => void) => { setSidebarFocus(false); go(); };
       if (input === "S" || input === "t") return jump(() => { setSettingsStart(input === "t" ? "theme" : "menu"); setPhase("settings"); });
       if (input === "N") return jump(() => navigate("new"));
-      if (input === "/") return jump(() => setPhase("find"));
+      // On the board, / filters the cards instead.
+      if (input === "/" && phase !== "kanban") return jump(() => setPhase("find"));
       if (input === "P") return jump(() => navigate("open"));
       if (input === "H") return jump(() => navigate("home"));
       if (input === "U") return jump(() => setPhase("update"));
@@ -784,6 +792,105 @@ export default function App(): React.ReactElement {
     ] }] : []),
   ];
 
+  // Everything the command palette can run: where to go, every project, and the open
+  // project's whole menu.
+  const paletteItems = (): PaletteItem[] => {
+    const go: PaletteItem[] = [
+      { group: "Go to", label: "Home", value: "go:home", keys: "H" },
+      { group: "Go to", label: "New build", value: "go:new", keys: "N" },
+      { group: "Go to", label: "Find a project", value: "go:find", keys: "/" },
+      { group: "Go to", label: "All projects", value: "go:open", keys: "P" },
+      { group: "Go to", label: "Templates", value: "go:templates" },
+      { group: "Go to", label: "Import a folder", value: "go:import" },
+      { group: "Go to", label: "Bake-off (compare models)", value: "go:bakeoff" },
+      { group: "App", label: "Settings", value: "go:settings", keys: "S" },
+      { group: "App", label: "Theme", value: "go:theme", keys: "t" },
+      { group: "App", label: "Newer models", value: "go:models", keys: "M" },
+      { group: "App", label: "Update Projectinator", value: "go:update", keys: "U" },
+      ...(sidebarFits ? [{ group: "App", label: sidebarHidden ? "Show the sidebar" : "Hide the sidebar", value: "go:sidebar", keys: "\\" }] : []),
+      { group: "App", label: "Keys (help)", value: "go:help", keys: "?" },
+      { group: "App", label: "Quit", value: "go:quit", keys: "q" },
+    ];
+    const projects = navProjects.map((p) => ({ group: "Open project", label: p.idea, value: `project:${p.dir}` }));
+    const actions = selected
+      ? projectMenu(selected).flatMap((g) => g.items.filter((i) => i.value !== "back").map((i) => ({ group: `Project · ${g.title}`, label: i.label, value: `act:${i.value}` })))
+      : [];
+    return [...actions, ...go, ...projects];
+  };
+
+  const runPalette = (value: string) => {
+    if (value.startsWith("act:")) {
+      // Actions that only report back (share, push…) show their message on the Overview.
+      setPhase("projectActions");
+      return projectAction({ label: "", value: value.slice(4) });
+    }
+    if (value.startsWith("project:")) return navigate(value);
+    setPhase(page);
+    switch (value.slice(3)) {
+      case "find": return setPhase("find");
+      case "settings": setSettingsStart("menu"); return setPhase("settings");
+      case "theme": setSettingsStart("theme"); return setPhase("settings");
+      case "models": return setPhase("models");
+      case "update": return setPhase("update");
+      case "help": return setHelpOpen(true);
+      case "quit": return setQuitOpen(true);
+      case "sidebar": {
+        const hidden = !sidebarHidden;
+        saveSidebarHidden(hidden);
+        return setSidebarHidden(hidden);
+      }
+      default: return navigate(value.slice(3));
+    }
+  };
+
+  // The project menu: the Overview page shows it, the command palette searches it.
+  const projectMenu = (sel: ProjectInfo): MenuGroup[] => {
+    const doneIds = completedIds(sel.state);
+    // Buildable if it was halted OR the backlog has tasks that were never built.
+    const canResume = sel.status === "halted" || sel.state.tasks.some((t) => !doneIds.has(t.id));
+    const gh = githubInfo(sel.dir);
+    const repo = gh?.url.replace(/^https:\/\/github\.com\//, "");
+    // The project keeps the team it started with; offer today's when they differ.
+    const changes = teamChanges(sel.state);
+    return [
+      { title: "Work", items: [
+        { label: "Add to backlog (describe it, the PM plans it)", value: "change" },
+        { label: "Board (view · add · reorder · edit)", value: "kanban" },
+        { label: "Add a file / image", value: "asset" },
+        ...(canResume ? [{ label: sel.status === "halted" ? "Resume build" : `Build the backlog (${sel.state.tasks.filter((t) => !doneIds.has(t.id)).length} to do)`, value: "resume" }] : []),
+      ] },
+      { title: "See it", items: [
+        { label: "Preview in browser (live server, auto-reload)", value: "preview" },
+      ] },
+      { title: "Reports", items: [
+        { label: "Forecast, burn-up & cost (when it's done, scope, where the money went)", value: "reports" },
+        { label: "Export a status report (PDF, Word, PowerPoint)", value: "exportReport" },
+        { label: "Retro (build summary)", value: "retro" },
+        { label: "Sprints & burndown (velocity, progress, spend)", value: "burndown" },
+        { label: "History (per-task commits)", value: "history" },
+        { label: "Transcripts (what each role said)", value: "transcripts" },
+      ] },
+      { title: "Ship", items: [
+        { label: "Deploy (Cloudflare, Vercel, Netlify)", value: "deploy" },
+        { label: "Export (Markdown, CSV, Jira, Trello)", value: "export" },
+        { label: "Share (zip the built files)", value: "share" },
+        gh
+          ? (gh.createdByProjectinator ? { label: `Push to GitHub (${repo})`, value: "gh-push" } : { label: `Open a pull request (${repo})`, value: "gh-pr" })
+          : { label: "Publish to GitHub (create a repo & push)", value: "publish" },
+      ] },
+      { title: "Manage", items: [
+        { label: `Budget cap: ${sel.state.budgetCapUSD != null ? `$${sel.state.budgetCapUSD}` : "global default"}`, value: "cap" },
+        ...((sel.state.stack ?? "static") !== "static" ? [{ label: `Stack: ${PROFILES[sel.state.stack ?? "static"].label} · install scripts ${sel.state.allowInstallScripts ? "allowed" : "blocked"}`, value: "scripts" }] : []),
+        ...(changes.length ? [{ label: `Use today's team (${changes.map((c) => `${c.label}: ${modelLabel(c.to)}`).join(", ")})`, value: "team" }] : []),
+        { label: "Save as template", value: "saveTpl" },
+        { label: "Rename", value: "rename" },
+        { label: "Duplicate", value: "duplicate" },
+        { label: "Delete", value: "delete" },
+        { label: "Back", value: "back" },
+      ] },
+    ];
+  };
+
   // ================= screens =================
   // Each phase renders its own content. AppFrame (below) places the page beside the sidebar,
   // floats dialog phases over the last page, and pins the status bar. `termRows`/`termCols`
@@ -1006,9 +1113,6 @@ export default function App(): React.ReactElement {
 
   if (phase === "projectActions" && selected) {
     const doneIds = completedIds(selected.state);
-    // Buildable if it was halted OR the backlog has tasks that were never built.
-    const hasUnbuilt = selected.state.tasks.some((t) => !doneIds.has(t.id));
-    const canResume = selected.status === "halted" || hasUnbuilt;
     const costById = new Map<string, number>();
     const modelById = new Map<string, string>();
     for (const o of selected.state.outcomes) {
@@ -1031,49 +1135,7 @@ export default function App(): React.ReactElement {
       : selected.status === "halted"
         ? { label: "halted", dot: C.warn }
         : { label: "running", dot: C.info };
-    const menuGroups: MenuGroup[] = [
-      { title: "Work", items: [
-        { label: "Add to backlog (describe it, the PM plans it)", value: "change" },
-        { label: "Board (view · add · reorder · edit)", value: "kanban" },
-        { label: "Add a file / image", value: "asset" },
-        ...(canResume ? [{ label: selected.status === "halted" ? "Resume build" : `Build the backlog (${selected.state.tasks.filter((t) => !doneIds.has(t.id)).length} to do)`, value: "resume" }] : []),
-      ] },
-      { title: "See it", items: [
-        { label: "Preview in browser (live server, auto-reload)", value: "preview" },
-      ] },
-      { title: "Reports", items: [
-        { label: "Forecast, burn-up & cost (when it's done, scope, where the money went)", value: "reports" },
-        { label: "Export a status report (PDF, Word, PowerPoint)", value: "exportReport" },
-        { label: "Retro (build summary)", value: "retro" },
-        { label: "Sprints & burndown (velocity, progress, spend)", value: "burndown" },
-        { label: "History (per-task commits)", value: "history" },
-        { label: "Transcripts (what each role said)", value: "transcripts" },
-      ] },
-      { title: "Ship", items: [
-        { label: "Deploy (Cloudflare, Vercel, Netlify)", value: "deploy" },
-        { label: "Export (Markdown, CSV, Jira, Trello)", value: "export" },
-        { label: "Share (zip the built files)", value: "share" },
-        ...(() => { const gh = githubInfo(selected.dir); return [gh
-          ? (gh.createdByProjectinator ? { label: `Push to GitHub (${gh.url.replace(/^https:\/\/github\.com\//, "")})`, value: "gh-push" } : { label: `Open a pull request (${gh.url.replace(/^https:\/\/github\.com\//, "")})`, value: "gh-pr" })
-          : { label: "Publish to GitHub (create a repo & push)", value: "publish" }]; })(),
-      ] },
-      { title: "Manage", items: [
-        { label: `Budget cap: ${selected.state.budgetCapUSD != null ? `$${selected.state.budgetCapUSD}` : "global default"}`, value: "cap" },
-        ...((selected.state.stack ?? "static") !== "static" ? [{ label: `Stack: ${PROFILES[selected.state.stack ?? "static"].label} · install scripts ${selected.state.allowInstallScripts ? "allowed" : "blocked"}`, value: "scripts" }] : []),
-        ...(() => {
-          // The project keeps the team it started with; offer today's when they differ.
-          const changes = teamChanges(selected.state);
-          if (!changes.length) return [];
-          const what = changes.map((c) => `${c.label}: ${modelLabel(c.to)}`).join(", ");
-          return [{ label: `Use today's team (${what})`, value: "team" }];
-        })(),
-        { label: "Save as template", value: "saveTpl" },
-        { label: "Rename", value: "rename" },
-        { label: "Duplicate", value: "duplicate" },
-        { label: "Delete", value: "delete" },
-        { label: "Back", value: "back" },
-      ] },
-    ];
+    const menuGroups = projectMenu(selected);
     return (
       <Box flexDirection="column">
         <Box>
@@ -1382,6 +1444,10 @@ export default function App(): React.ReactElement {
         </Box>
       </Box>
     );
+  }
+
+  if (phase === "palette") {
+    return <Palette items={paletteItems()} maxRows={termRows - 4} onRun={runPalette} />;
   }
 
   if (phase === "exportReport" && selected) {
