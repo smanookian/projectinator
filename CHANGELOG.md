@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.30.0 — 2026-12-29
+
+### Added
+- **Settings → When a newer model is out:** Ask me (the `M` notice, as before), Switch
+  automatically, or Never.
+- **Keep a role on its exact model,** or let it follow the newest version (Settings → Model
+  assignments, the first row of a role's model list). A model you pick by hand, or save from a
+  bake-off, is kept.
+- **Try a newer model first:** `b` in the `M` dialog runs the old and new model on one task (a
+  bake-off). "Use the winner" switches to the new one, or keeps the old one and stops offering
+  the new one.
+- **Projects keep their team.** A project builds with the models it started with, so resuming or
+  adding to it doesn't change models halfway. Its menu offers "Use today's team" when they differ.
+- **Price unconfirmed:** a model with no known price is marked in Model assignments, and the
+  plan says its estimate is a guess. Newer models without a price are never offered or switched to.
+
 ## 0.29.5 — 2026-11-25
 
 ### Added

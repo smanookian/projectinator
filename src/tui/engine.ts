@@ -9,12 +9,12 @@ import { basename, dirname, join } from "node:path";
 import type { Bug, Capability, Provider, RegistryEntry, Task, TaskLimits, TaskOutcome, Tier } from "../types.js";
 import { DEFAULT_POLICY, route } from "../router.js";
 import { REGISTRY } from "../registry.js";
-import { MODELS } from "../models.js";
+import { MODELS, getModel } from "../models.js";
 import { findPiModel, piCatalog } from "../pi-catalog.js";
 import { findUpgrades, upgraded, type ModelUpgrade } from "../model-updates.js";
 import { openRouterModels } from "../openrouter.js";
 import { loadRegistry, saveOverrides, OVERRIDES_FILENAME } from "../registry-store.js";
-import { dataHome, getModelUpgrades, getPrefs, getSkippedModels, loadConfig, removeModelUpgrade } from "./config.js";
+import { addModelUpgrade, dataHome, getModelUpgrades, getNewModelsMode, getPinnedRoles, getPrefs, getSkippedModels, loadConfig, setRolePinned } from "./config.js";
 export { dataHome } from "./config.js";
 import { getLocalModels } from "../local-models.js";
 import { lockRegistryToProvider, makePiExecutor } from "../roles.js";
@@ -72,13 +72,17 @@ function lockedRegistry(provider: Provider): RegistryEntry[] {
   });
 }
 
-/** Every pick moved onto the newer models you switched to (`modelUpgrades` in config). Applied
- *  last, so it covers the seed roster, Settings overrides and a provider lock alike. */
+/** Every pick moved onto the newer models you switched to (`modelUpgrades` in config), except
+ *  for pinned roles, which keep their exact model. Applied last, so it covers the seed roster,
+ *  Settings overrides and a provider lock alike. */
 function withUpgrades(registry: RegistryEntry[]): RegistryEntry[] {
   const ups = getModelUpgrades();
   if (!Object.keys(ups).length) return registry;
+  const pinned = getPinnedRoles();
   const pick = (p: RegistryEntry["byBackend"]["api"]) => ({ ...p, model: upgraded(p.model, ups) });
-  return registry.map((e) => ({ ...e, byBackend: { web: pick(e.byBackend.web), api: pick(e.byBackend.api) } }));
+  return registry.map((e) =>
+    pinned.includes(e.capability) ? e : { ...e, byBackend: { web: pick(e.byBackend.web), api: pick(e.byBackend.api) } },
+  );
 }
 
 /** Preferred provider wins (if it has a key); else one provider locks; else best-of-breed. */
@@ -171,33 +175,90 @@ export interface RoleAssignment {
   label: string;
   provider?: Provider;
   model?: string;
+  /** Stays on this exact model (no newer versions). */
+  pinned: boolean;
+}
+
+/** The role slots of a registry, as shown in Settings and the sidebar. */
+function rosterOf(registry: RegistryEntry[]): RoleAssignment[] {
+  const pinned = getPinnedRoles();
+  return ROLE_TIERS.map((rt) => {
+    const e = registry.find((x) => x.capability === rt.capability && x.tier === rt.tier);
+    return { ...rt, provider: e?.byBackend.api.provider, model: e?.byBackend.api.model, pinned: pinned.includes(rt.capability) };
+  });
 }
 
 export function roleAssignments(): RoleAssignment[] {
-  const reg = withUpgrades(loadRegistry(overridesPath(), REGISTRY));
-  return ROLE_TIERS.map((rt) => {
-    const e = reg.find((x) => x.capability === rt.capability && x.tier === rt.tier);
-    return { ...rt, provider: e?.byBackend.api.provider, model: e?.byBackend.api.model };
-  });
+  return rosterOf(withUpgrades(loadRegistry(overridesPath(), REGISTRY)));
 }
 
 /** The team as it will ACTUALLY run — honors the preferred/locked provider. */
 export function effectiveRoster(): RoleAssignment[] {
-  const { registry } = chooseRegistry(availableProviders());
-  return ROLE_TIERS.map((rt) => {
-    const e = registry.find((x) => x.capability === rt.capability && x.tier === rt.tier);
-    return { ...rt, provider: e?.byBackend.api.provider, model: e?.byBackend.api.model };
-  });
+  return rosterOf(chooseRegistry(availableProviders()).registry);
 }
 
 /** Newer versions of the models the team runs (Pi's catalog for native providers; for
- *  OpenRouter the live catalog when it was fetched), minus the ones you skipped. */
+ *  OpenRouter the live catalog when it was fetched), minus the ones you skipped and the
+ *  pinned roles. Nothing when new models are set to "never". */
 export function availableUpgrades(): ModelUpgrade[] {
+  if (getNewModelsMode() === "never") return [];
   const catalog = [
     ...(["anthropic", "openai", "google"] as const).flatMap((p) => piCatalog(p)),
     ...openRouterModels().map((m) => ({ ...m, provider: "openrouter" as const })),
   ];
-  return findUpgrades(effectiveRoster(), catalog, getSkippedModels());
+  return findUpgrades(effectiveRoster().filter((r) => !r.pinned), catalog, getSkippedModels());
+}
+
+/** New models set to "switch automatically": move the following roles onto every newer,
+ *  priced version now. Returns what it switched (empty in the other modes). */
+export function autoUpgrade(): ModelUpgrade[] {
+  if (getNewModelsMode() !== "auto") return [];
+  const ups = availableUpgrades();
+  for (const u of ups) addModelUpgrade(u.from, u.to.id);
+  return ups;
+}
+
+/** No catalog confirms this model's price (estimates built on it are guesses). */
+export function priceUnconfirmed(id: string): boolean {
+  try { return getModel(id).priceUnconfirmed === true; } catch { return true; }
+}
+
+/** Labels of the models in `registry` whose price is unconfirmed. */
+export function unconfirmedPrices(registry: RegistryEntry[]): string[] {
+  return [...new Set(registry.map((e) => e.byBackend.api.model).filter(priceUnconfirmed).map(modelLabel))];
+}
+
+// ---- a project keeps the team it started with ----
+
+/** Every provider the registry needs is connected (a removed key would fail mid-build). */
+function usable(registry: RegistryEntry[]): boolean {
+  const have = availableProviders();
+  return registry.every((e) => have.includes(e.byBackend.api.provider));
+}
+
+/** The team a project builds with: the one saved at its first build, while every provider it
+ *  needs is still connected; else (and for projects from before teams were saved) today's. */
+export function projectRegistry(state: BuildState | undefined, providers: Provider[]): RegistryEntry[] {
+  return state?.registry && usable(state.registry) ? state.registry : chooseRegistry(providers).registry;
+}
+
+/** Roles whose model differs between the project's saved team and today's. */
+export function teamChanges(state: BuildState): { label: string; from: string; to: string }[] {
+  if (!state.registry) return [];
+  const now = rosterOf(chooseRegistry(availableProviders()).registry);
+  return rosterOf(state.registry).flatMap((r, i) => {
+    const to = now[i]?.model;
+    return r.model && to && r.model !== to ? [{ label: r.label, from: r.model, to }] : [];
+  });
+}
+
+/** Move a project onto today's team (its next build runs with it). */
+export function adoptCurrentTeam(dir: string): void {
+  const p = join(dir, "build-state.json");
+  const s = loadState(p);
+  if (!s) return;
+  s.registry = chooseRegistry(availableProviders()).registry;
+  saveState(s, p);
 }
 
 export function allModels(): { id: string; provider: Provider; name: string }[] {
@@ -219,9 +280,9 @@ export function modelLabel(id: string): string {
 /** Reassign a role's model across ALL tiers of that capability (so the role uses one
  *  model regardless of task difficulty) and persist to registry.overrides.json. */
 export function setRoleModel(capability: Capability, _tier: Tier, modelId: string): void {
-  const m = MODELS[modelId];
-  if (!m) return;
-  removeModelUpgrade(modelId);
+  let m;
+  try { m = getModel(modelId); } catch { return; }
+  setRolePinned(capability, true); // a model picked by hand is meant literally
   const reg: RegistryEntry[] = loadRegistry(overridesPath(), REGISTRY).map((e) => ({
     ...e,
     byBackend: { web: { ...e.byBackend.web }, api: { ...e.byBackend.api } },
@@ -315,7 +376,9 @@ export async function planBuild(
   workspace?: string,
   epics?: Epic[],
 ): Promise<PlanResult> {
-  const { registry, lock, modelOverride } = planModelOverride(providers);
+  const { lock, modelOverride, registry: current } = planModelOverride(providers);
+  // A change builds with the project's own team, so price it with that.
+  const registry = scope === "change" && workspace ? projectRegistry(loadState(join(workspace, "build-state.json")), providers) : current;
 
   // On a change, hand the PM the existing project so it plans against what's really there.
   const projectContext = scope === "change" && workspace ? buildProjectContext(workspace) : undefined;
@@ -913,6 +976,10 @@ export function startBuild(
     state.mode = opts.mode ?? state.mode;
   }
   state.budgetCapUSD = opts.budgetCapUSD; // remember this project's cap
+  // The project keeps the team it started with (a newer model or a Settings change doesn't
+  // swap models halfway); "Use today's team" in its menu moves it on purpose.
+  const registry = prior ? projectRegistry(prior, availableProviders()) : plan.registry;
+  state.registry = registry;
   if (!prior && opts.stack) state.stack = opts.stack;
   const profile = state.allowInstallScripts ? profileWithScripts(PROFILES[state.stack ?? "static"]) : PROFILES[state.stack ?? "static"];
 
@@ -955,7 +1022,7 @@ export function startBuild(
     control,
     replan: (info) => replanTask(info, availableProviders(), workspace),
     execute: executor,
-    registry: plan.registry,
+    registry,
     concurrency: opts.concurrency,
     seedOutcomes: opts.seedOutcomes,
     onGate: opts.onGate,

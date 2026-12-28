@@ -5,10 +5,12 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { BuildMode, Provider, ReviewPolicy } from "../types.js";
+import type { BuildMode, Capability, Provider, ReviewPolicy } from "../types.js";
 import { DEFAULT_ID, type ThemeId } from "./theme.js";
 
 export type WorkflowMode = "auto" | "approval";
+/** When a newer model is out: ask (the M notice), switch the following roles by itself, or stay quiet. */
+export type NewModelsMode = "ask" | "auto" | "never";
 
 export interface AppConfig {
   keys: Partial<Record<Provider, string>>;
@@ -45,6 +47,11 @@ export interface AppConfig {
   modelUpgrades?: Record<string, string>;
   /** Newer models you chose not to switch to (no notice for them again). */
   skippedModels?: string[];
+  /** What happens when a newer model is out. Default "ask". */
+  newModels?: NewModelsMode;
+  /** Roles that stay on their exact model: never switched or offered a newer one. The others
+   *  follow the newest version of their model. A model picked by hand pins its role. */
+  pinnedRoles?: Capability[];
   /** The sidebar is hidden (`\` or Settings → Appearance). Default shown. */
   sidebarHidden?: boolean;
 }
@@ -161,20 +168,30 @@ export function addModelUpgrade(from: string, to: string): void {
   cfg.modelUpgrades = { ...cfg.modelUpgrades, [from]: to };
   saveConfig(cfg);
 }
-/** Undo a switch (a model picked by hand in Settings is meant literally). */
-export function removeModelUpgrade(from: string): void {
-  const cfg = loadConfig();
-  if (!cfg.modelUpgrades?.[from]) return;
-  const { [from]: _gone, ...rest } = cfg.modelUpgrades;
-  cfg.modelUpgrades = rest;
-  saveConfig(cfg);
-}
 export function getSkippedModels(): string[] {
   return loadConfig().skippedModels ?? [];
 }
 export function skipModel(id: string): void {
   const cfg = loadConfig();
   cfg.skippedModels = [...new Set([...(cfg.skippedModels ?? []), id])];
+  saveConfig(cfg);
+}
+
+export function getNewModelsMode(): NewModelsMode {
+  return loadConfig().newModels ?? "ask";
+}
+export function setNewModelsMode(v: NewModelsMode): void {
+  const cfg = loadConfig();
+  cfg.newModels = v;
+  saveConfig(cfg);
+}
+export function getPinnedRoles(): Capability[] {
+  return loadConfig().pinnedRoles ?? [];
+}
+export function setRolePinned(capability: Capability, pinned: boolean): void {
+  const cfg = loadConfig();
+  const rest = (cfg.pinnedRoles ?? []).filter((c) => c !== capability);
+  cfg.pinnedRoles = pinned ? [...rest, capability] : rest;
   saveConfig(cfg);
 }
 

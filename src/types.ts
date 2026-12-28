@@ -47,6 +47,9 @@ export interface Model {
   name: string;
   contextWindow: number;
   cost: ModelCost;
+  /** No catalog knows this model's price: `cost` is a rough guess, so estimates and budgets
+   *  built on it are too. */
+  priceUnconfirmed?: boolean;
 }
 
 // ---------------------------------------------------------------------------

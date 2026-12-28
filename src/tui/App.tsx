@@ -27,7 +27,7 @@ import { Team, Standup, ListView } from "./panels.js";
 import { AppFrame } from "./Frame.js";
 import { Sidebar, SIDEBAR_WIDTH, type NavGroup } from "./Sidebar.js";
 import { Settings } from "./Settings.js";
-import { BakeOff } from "./BakeOff.js";
+import { BakeOff, type BakeOffPreset } from "./BakeOff.js";
 import { Intake, type Answer } from "./Intake.js";
 import { enrichBrief } from "../intake.js";
 import type { IntakeQuestion } from "../intake.js";
@@ -67,6 +67,11 @@ import {
   projectSprints,
   getRetroNarrative,
   availableUpgrades,
+  autoUpgrade,
+  projectRegistry,
+  teamChanges,
+  adoptCurrentTeam,
+  unconfirmedPrices,
   projectRoot,
   generateRetroNarrative,
   breakdownEpic,
@@ -213,7 +218,13 @@ export default function App(): React.ReactElement {
   const version = currentVersion(projectRoot());
   const [release, setRelease] = useState<Release | null>(null);
   const [upgrades, setUpgrades] = useState<ModelUpgrade[]>([]);
-  const refreshUpgrades = () => setUpgrades(availableUpgrades());
+  const [bakePreset, setBakePreset] = useState<BakeOffPreset | undefined>(undefined); // M → b
+  const refreshUpgrades = () => {
+    // "Switch automatically": the following roles move on by themselves; say so once.
+    const switched = autoUpgrade();
+    if (switched.length) setFlash(switched.map((u) => `${u.roles.join(", ")} now on ${modelLabel(u.to.id)}`).join(" · ") + " (new models: switch automatically).");
+    setUpgrades(availableUpgrades());
+  };
   // Only in a real terminal: a test renderer (no TTY) never gets the question or the network.
   const isTTY = !!useStdout().stdout?.isTTY;
   useEffect(() => {
@@ -641,6 +652,11 @@ export default function App(): React.ReactElement {
     }
     else if (i.value === "cap") { setCapReturn("projectActions"); setCapDraft(selected.state.budgetCapUSD != null ? String(selected.state.budgetCapUSD) : ""); setPhase("setCap"); }
     else if (i.value === "saveTpl") { setFlash(""); setTplName(selected.idea.slice(0, 40)); setPhase("saveTemplate"); }
+    else if (i.value === "team") {
+      adoptCurrentTeam(selected.dir);
+      reselect(selected.dir);
+      setFlash("This project now builds with today's team.");
+    }
     else if (i.value === "preview") {
       const dir = selected.dir;
       setPreview(null);
@@ -676,7 +692,8 @@ export default function App(): React.ReactElement {
       setScope("change");
       setPhase("change");
     } else if (i.value === "resume") {
-      const { registry, lock } = chooseRegistry(providers);
+      const { lock } = chooseRegistry(providers);
+      const registry = projectRegistry(selected.state, providers);
       const done = completedIds(selected.state);
       setPlan({
         tasks: selected.state.tasks,
@@ -867,6 +884,22 @@ export default function App(): React.ReactElement {
           setUpgrades(rest);
           if (!rest.length) setPhase(page);
         }}
+        onTry={(u) => {
+          // Review and ops have no bake-off of their own: they're judged like test and code.
+          const c = u.capabilities[0]!;
+          const capability = c === "review" ? "test" : c === "ops" ? "code" : c;
+          setBakePreset({
+            capability,
+            candidates: [{ provider: u.to.provider, model: u.from }, { provider: u.to.provider, model: u.to.id }],
+            // The winner decides: the newer one switches the roles, the older one skips it.
+            use: (model) => {
+              if (model === u.to.id) { addModelUpgrade(u.from, u.to.id); return `${u.roles.join(", ")} now on ${modelLabel(u.to.id)}.`; }
+              skipModel(u.to.id);
+              return `Kept ${modelLabel(u.from)}; ${modelLabel(u.to.id)} won't be offered again.`;
+            },
+          });
+          setPhase("bakeoff");
+        }}
       />
     );
   }
@@ -898,7 +931,15 @@ export default function App(): React.ReactElement {
   if (phase === "bakeoff") {
     return (
       <Box flexDirection="column">
-        <BakeOff onExit={() => setPhase("home")} />
+        <BakeOff
+          preset={bakePreset}
+          onExit={() => {
+            // From the M dialog: back to it, to switch (or not) with the result in mind.
+            setPhase(bakePreset ? "models" : "home");
+            setBakePreset(undefined);
+            refreshUpgrades();
+          }}
+        />
       </Box>
     );
   }
@@ -998,6 +1039,13 @@ export default function App(): React.ReactElement {
       { title: "Manage", items: [
         { label: `Budget cap: ${selected.state.budgetCapUSD != null ? `$${selected.state.budgetCapUSD}` : "global default"}`, value: "cap" },
         ...((selected.state.stack ?? "static") !== "static" ? [{ label: `Stack: ${PROFILES[selected.state.stack ?? "static"].label} · install scripts ${selected.state.allowInstallScripts ? "allowed" : "blocked"}`, value: "scripts" }] : []),
+        ...(() => {
+          // The project keeps the team it started with; offer today's when they differ.
+          const changes = teamChanges(selected.state);
+          if (!changes.length) return [];
+          const what = changes.map((c) => `${c.label}: ${modelLabel(c.to)}`).join(", ");
+          return [{ label: `Use today's team (${what})`, value: "team" }];
+        })(),
         { label: "Save as template", value: "saveTpl" },
         { label: "Rename", value: "rename" },
         { label: "Duplicate", value: "duplicate" },
@@ -2087,6 +2135,10 @@ export default function App(): React.ReactElement {
           {"  "}Runs {prefs.concurrency} at once · {targetWorkspace ? "edits this project's files" : "output to a fresh folder"} · {mode === "approval" ? "approval-gated" : "auto-run"}
         </Text>
         {overCap && <Text color={C.bad}>{"\n"}Estimate exceeds the ${effCap} cap — it may halt partway.</Text>}
+        {(() => {
+          const guessed = unconfirmedPrices(plan.registry);
+          return guessed.length ? <Text color={C.warn}>Price unconfirmed for {guessed.join(", ")}: the estimate guesses it, the budget cap still counts what is really spent.</Text> : null;
+        })()}
         {(() => {
           if (termRows < 30) return null;
           const rows = costMatrix(plan.tasks, plan.registry, providers, plan.lock);

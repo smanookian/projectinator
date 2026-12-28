@@ -39,14 +39,14 @@ describe("newerThan", () => {
 describe("findUpgrades / upgraded", () => {
   const catalog = [m("anthropic", "claude-opus-5-5"), m("anthropic", "claude-sonnet-5-5")];
   const team = [
-    { label: "Developer", provider: "anthropic" as const, model: "claude-opus-5" },
-    { label: "Designer", provider: "anthropic" as const, model: "claude-opus-5" },
-    { label: "PM", provider: "anthropic" as const, model: "claude-sonnet-5" },
-    { label: "Tester", provider: "local" as const, model: "qwen:7b" },
+    { label: "Developer", capability: "code" as const, provider: "anthropic" as const, model: "claude-opus-5" },
+    { label: "Designer", capability: "design" as const, provider: "anthropic" as const, model: "claude-opus-5" },
+    { label: "PM", capability: "plan" as const, provider: "anthropic" as const, model: "claude-sonnet-5" },
+    { label: "Tester", capability: "test" as const, provider: "local" as const, model: "qwen:7b" },
   ];
   it("groups roles per model and leaves out skipped versions", () => {
     const ups = findUpgrades(team, catalog, ["claude-sonnet-5-5"]);
-    expect(ups.map((u) => [u.from, u.to.id, u.roles])).toEqual([["claude-opus-5", "claude-opus-5-5", ["Developer", "Designer"]]]);
+    expect(ups.map((u) => [u.from, u.to.id, u.roles, u.capabilities])).toEqual([["claude-opus-5", "claude-opus-5-5", ["Developer", "Designer"], ["code", "design"]]]);
   });
   it("follows switches, chained, without looping", () => {
     expect(upgraded("claude-opus-5", { "claude-opus-5": "claude-opus-5-5", "claude-opus-5-5": "claude-opus-6" })).toBe("claude-opus-6");

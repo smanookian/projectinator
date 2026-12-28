@@ -186,7 +186,7 @@ export function getModel(id: string): Model {
   if (id.includes("/")) {
     const or = findOpenRouterModel(id);
     if (or) return { ...or, provider: "openrouter" };
-    return { id, provider: "openrouter", name: id, contextWindow: 200_000, cost: { input: 1, output: 3, cacheRead: 0.1, cacheWrite: 1.25 } };
+    return { id, provider: "openrouter", name: id, contextWindow: 200_000, cost: { input: 1, output: 3, cacheRead: 0.1, cacheWrite: 1.25 }, priceUnconfirmed: true };
   }
   // A native model without a row here (e.g. a newer model the user switched to): Pi's catalog.
   const pi = findPiModel(id);

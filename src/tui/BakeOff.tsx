@@ -8,7 +8,7 @@ import { Box, Text } from "ink";
 import { Spinner, StatusMessage } from "@inkjs/ui";
 import { C, Panel, Menu as SelectInput, KeyHint, TextField as TextInput } from "./components.js";
 import { setRoleModel, modelLabel, bakeoffCandidates, rosterTester } from "./engine.js";
-import { runBakeoff, bakeoffTask, type BakeoffResult } from "../bakeoff.js";
+import { runBakeoff, bakeoffTask, type BakeoffResult, type Candidate } from "../bakeoff.js";
 import type { Capability } from "../types.js";
 
 const CAPS: { label: string; value: Capability }[] = [
@@ -32,10 +32,19 @@ type View =
   | { kind: "results"; result: BakeoffResult }
   | { kind: "error"; msg: string };
 
-export function BakeOff({ onExit }: { onExit: () => void }): React.ReactElement {
-  const [cap, setCap] = useState<Capability>("design");
-  const [task, setTask] = useState("");
-  const [view, setView] = useState<View>({ kind: "pickCap" });
+/** A bake-off between given models for one role (the M dialog's "try it first"). */
+export interface BakeOffPreset {
+  capability: Capability;
+  candidates: Candidate[];
+  /** What "Use the winner" does here; returns the notice to show. */
+  use: (model: string) => string;
+}
+
+export function BakeOff({ onExit, preset }: { onExit: () => void; preset?: BakeOffPreset }): React.ReactElement {
+  const [cap, setCap] = useState<Capability>(preset?.capability ?? "design");
+  const [task, setTask] = useState(preset ? SAMPLE[preset.capability] ?? "" : "");
+  const [view, setView] = useState<View>(preset ? { kind: "enterTask" } : { kind: "pickCap" });
+  const candidatesFor = (c: Capability): Candidate[] => preset?.candidates ?? bakeoffCandidates(c);
   const [log, setLog] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
 
@@ -43,7 +52,7 @@ export function BakeOff({ onExit }: { onExit: () => void }): React.ReactElement 
     setLog([]);
     setNotice("");
     setView({ kind: "running" });
-    const candidates = bakeoffCandidates(cap);
+    const candidates = candidatesFor(cap);
     if (candidates.length < 2) return setView({ kind: "error", msg: "A bake-off needs at least two models — connect another provider (Settings → API keys) or add a local model." });
     runBakeoff(bakeoffTask(prompt, cap), candidates, {
       tester: rosterTester(),
@@ -81,14 +90,14 @@ export function BakeOff({ onExit }: { onExit: () => void }): React.ReactElement 
     return (
       <Box flexDirection="column">
         <Panel title={`Bake-off task — ${cap}`}>
-          <Text color={C.textMuted}>Edit the task, then run it across: {bakeoffCandidates(cap).map((c) => modelLabel(c.model)).join(", ")}.</Text>
+          <Text color={C.textMuted}>Edit the task, then run it across: {candidatesFor(cap).map((c) => modelLabel(c.model)).join(", ")}.</Text>
           {cap === "code" ? <Text color={C.textMuted}>Each model builds in its own scratch folder; the Tester ({modelLabel(rosterTester()?.model ?? "?")}) runs every build. Judge-free: the verdict is the score.</Text> : null}
           <Box marginTop={1}>
             <Text color={C.accent}>{"› "}</Text>
             <TextInput
               value={task}
               onChange={setTask}
-              onSubmit={() => { if (task.trim()) start(task.trim()); else setView({ kind: "pickCap" }); }}
+              onSubmit={() => { if (task.trim()) start(task.trim()); else if (preset) onExit(); else setView({ kind: "pickCap" }); }}
             />
           </Box>
           <Box flexDirection="column" marginTop={1}>
@@ -121,7 +130,7 @@ export function BakeOff({ onExit }: { onExit: () => void }): React.ReactElement 
         <Panel title="Bake-off failed" borderColor={C.bad}>
           <StatusMessage variant="error">{view.msg}</StatusMessage>
           <Box marginTop={1}>
-            <SelectInput items={[{ label: "Back", value: "back" }]} onSelect={() => setView({ kind: "pickCap" })} />
+            <SelectInput items={[{ label: "Back", value: "back" }]} onSelect={() => (preset ? onExit() : setView({ kind: "pickCap" }))} />
           </Box>
         </Panel>
       </Box>
@@ -176,10 +185,13 @@ export function BakeOff({ onExit }: { onExit: () => void }): React.ReactElement 
           ]}
           onSelect={(i) => {
             if (i.value === "save" && winnerModel) {
-              setRoleModel(cap, "high", winnerModel);
-              setNotice(`Saved: ${cap} → ${modelLabel(winnerModel)} (all tiers).`);
+              if (preset) setNotice(preset.use(winnerModel));
+              else {
+                setRoleModel(cap, "high", winnerModel);
+                setNotice(`Saved: ${cap} → ${modelLabel(winnerModel)} (all tiers).`);
+              }
             } else if (i.value === "again") {
-              setView({ kind: "pickCap" });
+              setView(preset ? { kind: "enterTask" } : { kind: "pickCap" });
             } else {
               onExit();
             }

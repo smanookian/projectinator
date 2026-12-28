@@ -9,8 +9,8 @@ import { C, Panel, Menu as SelectInput, GroupedMenu, KeyHint, TextField as TextI
 import { WebAccounts } from "./WebAccounts.js";
 import { connectedProviders } from "../web/session.js";
 import { estimateAccuracy } from "../estimate.js";
-import { availableProviders, effectiveRoster, allModels, setRoleModel, PROVIDER_LABEL } from "./engine.js";
-import { setKey, getPrefs, setPrefs, loadConfig, setPreferredProvider, getDefaultMode, setDefaultMode, getNotify, setNotify, getWebhookUrl, setWebhookUrl, getPreferredStack, setPreferredStack, getUpdateCheck, setUpdateCheck, getSidebarHidden, setSidebarHidden, ENV_VAR, type Prefs, type KeyedProvider } from "./config.js";
+import { availableProviders, effectiveRoster, allModels, setRoleModel, modelLabel, priceUnconfirmed, PROVIDER_LABEL } from "./engine.js";
+import { setKey, getPrefs, setPrefs, loadConfig, setPreferredProvider, getDefaultMode, setDefaultMode, getNotify, setNotify, getWebhookUrl, setWebhookUrl, getPreferredStack, setPreferredStack, getUpdateCheck, setUpdateCheck, getSidebarHidden, setSidebarHidden, getNewModelsMode, setNewModelsMode, getPinnedRoles, setRolePinned, ENV_VAR, type NewModelsMode, type Prefs, type KeyedProvider } from "./config.js";
 import { validateKey } from "./validate.js";
 import { openRouterModels, refreshOpenRouterModels } from "../openrouter.js";
 import { getLocalModels, setLocalModels, probeLocalServer, DEFAULT_LOCAL_URL } from "../local-models.js";
@@ -32,6 +32,13 @@ const REVIEW_LABEL: Record<ReviewPolicy, string> = {
   all: "Every code task",
   off: "Off",
 };
+const NEW_MODELS_LABEL: Record<NewModelsMode, string> = { ask: "Ask me", auto: "Switch automatically", never: "Never" };
+const NEW_MODELS_NOTICE: Record<NewModelsMode, string> = {
+  ask: "A newer model shows in the status bar (M); you switch, try it or skip it.",
+  auto: "Roles that follow the newest model switch by themselves (priced models only). Kept roles and running projects don't change.",
+  never: "No newer-model notices. Model assignments still changes a role by hand.",
+};
+
 const REVIEW_NOTICE: Record<ReviewPolicy, string> = {
   high: "Reviews on hard code tasks only — where a bug is most likely. The Tester still runs the app on every build.",
   all: "A review after every code task. Thorough, but reviews read the code, so this grows with the project (22% of spend on a measured build).",
@@ -89,6 +96,7 @@ export function Settings({
         { label: "Preferred provider", value: "provider" },
         { label: "Model assignments", value: "models" },
         { label: "Newer models", value: "newerModels" },
+        { label: `When a newer model is out: ${NEW_MODELS_LABEL[getNewModelsMode()]}`, value: "newModelsMode" },
         { label: "Estimate accuracy", value: "accuracy" },
         { label: `Local models: ${getLocalModels() ? `${getLocalModels()!.models.length} configured` : "none"}`, value: "local" },
       ] },
@@ -129,6 +137,12 @@ export function Settings({
               if (i.value === "back") onExit();
               else if (i.value === "checkNow") onCheckUpdates();
               else if (i.value === "newerModels") onNewerModels();
+              else if (i.value === "newModelsMode") {
+                const order = Object.keys(NEW_MODELS_LABEL) as NewModelsMode[];
+                const next = order[(order.indexOf(getNewModelsMode()) + 1) % order.length]!;
+                setNewModelsMode(next);
+                setNotice(NEW_MODELS_NOTICE[next]);
+              }
               else if (i.value === "updateCheck") {
                 const next = !getUpdateCheck().on;
                 setUpdateCheck(next);
@@ -347,11 +361,12 @@ export function Settings({
       <Box flexDirection="column">
         <Panel title="Model assignments">
           <Text color={C.textMuted}>Which model plays each role. {lock ? `Pinned to ${PROVIDER_LABEL[lock]} — pick from its models.` : "Saved as overrides."}</Text>
+          <Text color={C.textMuted}>"newest" roles follow the newest version of their model; "kept" roles stay on it exactly. A model you pick here is kept.</Text>
           <Box marginTop={1}>
             <SelectInput
               items={[
                 ...rows.map((r) => ({
-                  label: `${r.label.padEnd(16)} ${r.model ?? "—"}`,
+                  label: `${r.label.padEnd(16)} ${r.model ? modelLabel(r.model) : "—"}  · ${r.pinned ? "kept" : "newest"}${r.model && priceUnconfirmed(r.model) ? " · price unconfirmed" : ""}`,
                   value: `${r.capability}:${r.tier}`,
                 })),
                 { label: "Back", value: "__back" },
@@ -362,11 +377,7 @@ export function Settings({
                   const [capability, tier] = i.value.split(":") as [Capability, Tier];
                   const r = rows.find((x) => x.capability === capability && x.tier === tier)!;
                   setRole({ capability, tier, label: r.label });
-                  if (lock === "openrouter") {
-                    setOrQuery("");
-                    void refreshOpenRouterModels().then(() => refresh()); // freshen catalog in the background
-                    setSub("orBrowse");
-                  } else setSub("modelPick");
+                  setSub("modelPick");
                 }
               }}
             />
@@ -379,6 +390,7 @@ export function Settings({
   if (sub === "modelPick" && role) {
     const lock = loadConfig().preferredProvider;
     const models = lock ? allModels().filter((m) => m.provider === lock) : allModels();
+    const pinned = getPinnedRoles().includes(role.capability);
     return (
       <Box flexDirection="column">
         <Panel title={`Pick a model for ${role.label}`}>
@@ -387,11 +399,27 @@ export function Settings({
             <SelectInput
               limit={10}
               items={[
-                ...models.map((m) => ({ label: `${m.name}  (${m.provider})`, value: m.id })),
+                pinned
+                  ? { label: "Follow the newest version of this model", value: "__follow" }
+                  : { label: "Keep this exact model (no newer versions)", value: "__keep" },
+                // OpenRouter has hundreds of models: browse them by name instead of one long list.
+                ...(lock === "openrouter"
+                  ? [{ label: "Browse OpenRouter models…", value: "__browse" }]
+                  : models.map((m) => ({ label: `${m.name}  (${m.provider})`, value: m.id }))),
                 { label: "Back", value: "__back" },
               ]}
               onSelect={(i) => {
-                if (i.value !== "__back") {
+                if (i.value === "__browse") {
+                  setOrQuery("");
+                  void refreshOpenRouterModels().then(() => refresh()); // freshen catalog in the background
+                  setSub("orBrowse");
+                  return;
+                }
+                if (i.value === "__follow" || i.value === "__keep") {
+                  setRolePinned(role.capability, i.value === "__keep");
+                  setNotice(i.value === "__keep" ? `${role.label} stays on its model.` : `${role.label} follows the newest version of its model.`);
+                  refresh();
+                } else if (i.value !== "__back") {
                   setRoleModel(role.capability, role.tier, i.value);
                   setNotice(`${role.label} → ${i.value}`);
                   refresh();

@@ -20,7 +20,12 @@ export async function warmPiCatalog(): Promise<Model[]> {
       runtime
         .getModels(provider)
         .filter((m) => !!m.cost)
-        .map((m) => ({ id: m.id, provider, name: m.name ?? m.id, contextWindow: m.contextWindow ?? 200_000, cost: m.cost })),
+        .map((m) => ({
+          id: m.id, provider, name: m.name ?? m.id, contextWindow: m.contextWindow ?? 200_000, cost: m.cost,
+          // A native model listed at $0/$0 is one Pi has no price for yet (OpenRouter's `:free`
+          // models really are free).
+          ...(provider !== "openrouter" && !m.cost.input && !m.cost.output ? { priceUnconfirmed: true } : {}),
+        })),
     );
   } catch {
     memo = [];

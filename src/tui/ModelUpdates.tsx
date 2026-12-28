@@ -1,5 +1,6 @@
 // The `M` dialog: newer versions of the models your team runs. Enter switches every role on the
-// old model to the new one; s skips it (no notice for it again); Esc closes.
+// old model to the new one; s skips it (no notice for it again); b tries both on one task
+// first (a bake-off); Esc closes.
 
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
@@ -19,10 +20,12 @@ export function ModelUpdates({
   upgrades,
   onSwitch,
   onSkip,
+  onTry,
 }: {
   upgrades: ModelUpgrade[];
   onSwitch: (u: ModelUpgrade) => void;
   onSkip: (u: ModelUpgrade) => void;
+  onTry: (u: ModelUpgrade) => void;
 }): React.ReactElement {
   const active = useInputActive();
   const [ix, setIx] = useState(0);
@@ -34,6 +37,7 @@ export function ModelUpdates({
     else if (key.downArrow || input === "j") setIx(Math.min(upgrades.length - 1, cur + 1));
     else if (sel && key.return) onSwitch(sel);
     else if (sel && input === "s") onSkip(sel);
+    else if (sel && input === "b") onTry(sel);
   }, { isActive: active });
 
   return (
@@ -60,8 +64,8 @@ export function ModelUpdates({
             })}
           </Box>
           <Box marginTop={1} flexDirection="column">
-            <Text color={C.textMuted}>Try it first: Home → Compare models (bake-off). Settings → Model assignments changes a role back.</Text>
-            <Text color={C.textMuted}>Enter switch · s skip this one · ↑↓ pick · Esc later</Text>
+            <Text color={C.textMuted}>b runs both on one {sel ? sel.roles[0] : "role"} task first (a bake-off, real spend). Projects keep their team until you move them.</Text>
+            <Text color={C.textMuted}>Enter switch · b try first · s skip this one · ↑↓ pick · Esc later</Text>
           </Box>
         </>
       )}

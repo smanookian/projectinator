@@ -3,7 +3,7 @@
 // (and run-build) own the disk I/O.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { Task, TaskOutcome } from "./types.js";
+import type { RegistryEntry, Task, TaskOutcome } from "./types.js";
 
 /** One build run over the (un-parked) backlog. Outcomes are append-only, so a sprint is a
  *  contiguous slice of `outcomes`: [outcomeStart, outcomeEnd). */
@@ -45,6 +45,9 @@ export interface BuildState {
   github?: { url: string; createdByProjectinator: boolean; base: string };
   /** Task id → issue URL, for "export backlog as issues" (so re-runs only add new tasks). */
   githubIssues?: Record<string, string>;
+  /** The team (role → model) the project builds with, saved at its first build so a resume or
+   *  a change keeps the same models. Missing on older projects: today's team, saved then. */
+  registry?: RegistryEntry[];
 }
 
 export function newBuildState(id: string, tasks: Task[], idea?: string, mode?: "auto" | "approval"): BuildState {

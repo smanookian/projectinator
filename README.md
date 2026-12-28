@@ -35,7 +35,10 @@ npm install -g projectinator      # then just: projectinator
 **Updates:** at the first start Projectinator asks whether it may check npm once a day. When a new
 version is out, press `U`: it shows what's new, installs it and restarts. Or run
 `projectinator update`. When a newer version of a model your team runs comes out (say Claude Opus
-5 → 5.5), the status bar says so; `M` switches the roles over.
+5 → 5.5), the status bar says so; `M` switches the roles over, or `b` tries both on one task
+first. Settings → "When a newer model is out" can switch by itself or stay quiet instead, and a
+role can be kept on its exact model (Settings → Model assignments). A project keeps the team it
+started with; its menu offers "Use today's team" when that differs.
 
 > **It's a CLI, not a library.** `npm install projectinator` (without `-g`) only drops it into a
 > project's `node_modules` — it won't create a runnable command. Use `npx projectinator` or

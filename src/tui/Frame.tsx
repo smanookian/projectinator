@@ -26,7 +26,7 @@ const PHASE_HINTS: Record<string, string> = {
   planMode: NAV, approveEpics: NAV, plan: NAV, stack: NAV, bakeoff: NAV,
   kanban: "←→↑↓ pick a card · e edit · a add · d delete · Esc back",
   find: "type to search · ↑↓ pick · Enter open · Esc close",
-  models: "↑↓ pick · Enter switch · s skip · Esc later",
+  models: "↑↓ pick · Enter switch · b try first · s skip · Esc later",
   update: "Enter install · s skip · r restart · Esc later",
   updateAsk: "y yes · n no",
   retro: NAV, history: NAV, transcripts: NAV, done: NAV, error: NAV, preview: NAV,

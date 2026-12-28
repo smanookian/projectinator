@@ -3,7 +3,7 @@
 // gpt-5.6-sol → gpt-6.2-sol, anthropic/claude-sonnet-5 → anthropic/claude-sonnet-5.5.
 // Pure: give it the team and a catalog. The app shows the result; you decide (switch / skip).
 
-import type { Model, Provider } from "./types.js";
+import type { Capability, Model, Provider } from "./types.js";
 
 /** Same model, different packaging — never offered as an upgrade. */
 const VARIANTS = new Set(["fast", "batch", "thinking", "customtools", "latest"]);
@@ -47,11 +47,13 @@ export interface ModelUpgrade {
   to: Model;
   /** Roles on `from`, e.g. ["Developer", "Designer"]. */
   roles: string[];
+  /** Their capabilities, in the same order (a bake-off runs on the first). */
+  capabilities: Capability[];
 }
 
 /** One upgrade per model the team uses that has a newer, not-skipped version. */
 export function findUpgrades(
-  team: { label: string; provider?: Provider; model?: string }[],
+  team: { label: string; capability: Capability; provider?: Provider; model?: string }[],
   catalog: Model[],
   skipped: string[],
 ): ModelUpgrade[] {
@@ -59,9 +61,9 @@ export function findUpgrades(
   for (const r of team) {
     if (!r.model || !r.provider || r.provider === "local") continue;
     const seen = out.find((u) => u.from === r.model);
-    if (seen) { seen.roles.push(r.label); continue; }
+    if (seen) { seen.roles.push(r.label); seen.capabilities.push(r.capability); continue; }
     const to = newerThan(r.model, r.provider, catalog);
-    if (to && !skipped.includes(to.id)) out.push({ from: r.model, to, roles: [r.label] });
+    if (to && !skipped.includes(to.id)) out.push({ from: r.model, to, roles: [r.label], capabilities: [r.capability] });
   }
   return out;
 }
