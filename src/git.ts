@@ -24,7 +24,7 @@ export function isRepo(dir: string): boolean {
 /** Files that are project bookkeeping, never source. Kept out of every project repo via
  *  .git/info/exclude (per-clone, never committed) so an imported repo's own .gitignore is
  *  left alone and a pushed repo never carries build-state or screenshots. */
-const EXCLUDE = [".deploy/", ".checks/", ".worktrees/", "build-state.json", "export.md", "export.csv", "export-jira.csv", "export-trello.csv"];
+const EXCLUDE = [".deploy/", ".checks/", ".worktrees/", "build-state.json", "export.md", "export.csv", "export-jira.csv", "export-trello.csv", "status-reports/"];
 
 function writeExclude(dir: string, extra: string[] = []): void {
   try {

@@ -43,6 +43,7 @@ export const KEY_GROUPS: { title: string; keys: { keys: string; label: string }[
   { title: "Reports and sprints", keys: [
     { keys: "←→ / h l", label: "next report / sprint" },
     { keys: "1 2 3", label: "forecast · burn-up · cost" },
+    { keys: "e", label: "export a status report (PDF, Word, PowerPoint)" },
   ] },
   { title: "Transcripts and diffs", keys: [
     { keys: "↑↓ / j k", label: "scroll" },

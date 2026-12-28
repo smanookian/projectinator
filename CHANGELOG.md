@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0 — 2026-12-29
 
 ### Added
 - **Reports** (sidebar → Reports, or the project menu), three tabs, `←/→` or `1 2 3`:
@@ -13,6 +13,14 @@
   - **Cost:** spend by epic, role and model, and how much of it went on rework (fix rounds,
     escalations, reruns).
 - Each task run now records when it started and ended, and the backlog when each task joined it.
+- **Export a status report** (`e` on Reports, or the project menu) as PDF, Word and/or
+  PowerPoint, to present or send. Pick the sections: summary with an overall status (on track,
+  at risk, off track), progress with the burn-up, forecast, cost, risks and issues, next steps,
+  team, and the full task list. Everything is written from the build. You can also add a title,
+  project name, who it's by and for, the period, a logo (PNG, JPG or SVG), and your own summary,
+  risks, decisions needed and next steps. You can also set the status yourself. The files go in the
+  project's `status-reports/` folder, which is kept out of its git repo and deploys. Your choices
+  are remembered for the next export. No AI is used, so exporting costs nothing.
 
 ## 0.30.0 — 2026-12-29
 

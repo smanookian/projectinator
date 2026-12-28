@@ -9,21 +9,10 @@ import { MIN_SAMPLES, type Range } from "../forecast.js";
 import type { Capability } from "../types.js";
 import type { Burnup } from "../burnup.js";
 import type { CostSlice } from "../breakdown.js";
+import { money, pct, duration } from "../report/format.js";
 
 export const REPORT_TABS = ["Forecast", "Burn-up", "Cost"] as const;
 export type ReportTab = 0 | 1 | 2;
-
-const money = (n: number) => `$${n.toFixed(2)}`;
-const pct = (n: number) => `${Math.round(n * 100)}%`;
-
-/** "25 min", "1 h 40 min", "40 s". */
-export function duration(ms: number): string {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
-}
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 

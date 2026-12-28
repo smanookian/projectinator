@@ -4,6 +4,7 @@
 import { join } from "node:path";
 import React, { useEffect, useMemo, useState } from "react";
 import { Reports, REPORT_TABS, type ReportTab } from "./Reports.js";
+import { ExportReport } from "./ExportReport.js";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { Spinner, StatusMessage } from "@inkjs/ui";
 import InkSpinner from "ink-spinner"; // a Text-based spinner, safe as an inline glyph inside <Text>
@@ -101,7 +102,7 @@ const verdictLabel = (v: Verdict, capability: Capability): "PASS" | "PASS*" | "F
   !v.passed ? "FAIL" : v.runtimeChecked || capability !== "test" ? "PASS" : "PASS*";
 
 type Phase =
-  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "confirmDelete" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
+  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "confirmDelete" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "exportReport" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
   | "idea" | "change" | "stack" | "assessing" | "intake" | "planMode" | "council" | "approveEpics" | "planning" | "plan" | "board" | "building" | "done" | "error" | "setCap";
 
 /** Wizard steps, small prompts and Settings float as a dialog over the last page. */
@@ -110,7 +111,7 @@ const DIALOG_PHASES: Partial<Record<Phase, true>> = {
   council: true, approveEpics: true, planning: true, plan: true, setCap: true, rename: true,
   confirmDelete: true, addAsset: true, importProject: true, saveTemplate: true, importTemplate: true,
   tplActions: true, exportMenu: true, deployMenu: true, deploying: true, filterEpic: true, publish: true, find: true,
-  models: true, update: true, updateAsk: true,
+  models: true, update: true, updateAsk: true, exportReport: true,
 };
 
 /** Pages the sidebar can take focus on and navigate away from — not mid-build, not while a
@@ -215,6 +216,7 @@ export default function App(): React.ReactElement {
   const [quitOpen, setQuitOpen] = useState(false);
   const [settingsStart, setSettingsStart] = useState<"menu" | "theme">("menu");
   const [boardTyping, setBoardTyping] = useState(false); // a board prompt owns the keyboard
+  const [reportTyping, setReportTyping] = useState(false); // a field of the export dialog does
   const [liveSel, setLiveSel] = useState<string | undefined>(undefined); // card picked on the live board
 
   // ---- "something newer is out": the app itself (npm) and the models the team runs ----
@@ -346,7 +348,8 @@ export default function App(): React.ReactElement {
     phase === "idea" || phase === "change" || phase === "addAsset" || phase === "rename" || phase === "importProject" ||
     phase === "bakeoff" || phase === "intake" || phase === "setCap" || phase === "stack" ||
     phase === "saveTemplate" || phase === "importTemplate" || phase === "settings" ||
-    phase === "find" || ((phase === "kanban" || phase === "board") && boardTyping) || (phase === "building" && steer !== null);
+    phase === "find" || ((phase === "kanban" || phase === "board") && boardTyping) || (phase === "building" && steer !== null) ||
+    (phase === "exportReport" && reportTyping);
   // Single-key jumps (N, /, P, H, t, S) work on pages — not mid-build, not in a dialog, not
   // while a text field has the keyboard.
   const jumps = !!NAV_PHASES[phase] && !typing;
@@ -401,6 +404,7 @@ export default function App(): React.ReactElement {
       if (key.leftArrow || input === "h") return setReportTab((t) => ((t + n - 1) % n) as ReportTab);
       if (key.rightArrow || input === "l") return setReportTab((t) => ((t + 1) % n) as ReportTab);
       if (/^[1-3]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
+      if (input === "e" && reports) return setPhase("exportReport");
     }
     if (phase === "burndown" && selected && (key.leftArrow || key.rightArrow || input === "h" || input === "l")) {
       const n = projectSprints(selected.dir)?.sprints.length ?? 0;
@@ -658,6 +662,7 @@ export default function App(): React.ReactElement {
     else if (i.value === "retro") { setFlash(""); setNarr({ loading: false, text: getRetroNarrative(selected.dir) ?? "", error: "" }); setPhase("retro"); }
     else if (i.value === "burndown") { setFlash(""); setPhase("burndown"); }
     else if (i.value === "reports") { setFlash(""); setPhase("reports"); }
+    else if (i.value === "exportReport") { setFlash(""); setPhase("exportReport"); }
     else if (i.value === "scripts") {
       setAllowInstallScripts(selected.dir, !selected.state.allowInstallScripts);
       reselect(selected.dir);
@@ -1038,6 +1043,7 @@ export default function App(): React.ReactElement {
       ] },
       { title: "Reports", items: [
         { label: "Forecast, burn-up & cost (when it's done, scope, where the money went)", value: "reports" },
+        { label: "Export a status report (PDF, Word, PowerPoint)", value: "exportReport" },
         { label: "Retro (build summary)", value: "retro" },
         { label: "Sprints & burndown (velocity, progress, spend)", value: "burndown" },
         { label: "History (per-task commits)", value: "history" },
@@ -1376,6 +1382,10 @@ export default function App(): React.ReactElement {
         </Box>
       </Box>
     );
+  }
+
+  if (phase === "exportReport" && selected) {
+    return <ExportReport dir={selected.dir} maxRows={termRows} onTyping={setReportTyping} onExit={() => setPhase(page)} />;
   }
 
   if (phase === "reports" && selected) {

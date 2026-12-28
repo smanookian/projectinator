@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { RegistryEntry, Task, TaskOutcome } from "./types.js";
+import type { ReportSettings } from "./report/content.js";
 
 /** One build run over the (un-parked) backlog. Outcomes are append-only, so a sprint is a
  *  contiguous slice of `outcomes`: [outcomeStart, outcomeEnd). */
@@ -51,6 +52,8 @@ export interface BuildState {
   /** Task id → how many outcomes existed when it joined the backlog (the burn-up's scope line).
    *  Stamped on every save (stampScope). */
   scopeAt?: Record<string, number>;
+  /** The last status-report export's choices and fields (report/content.ts). */
+  report?: ReportSettings;
 }
 
 export function newBuildState(id: string, tasks: Task[], idea?: string, mode?: "auto" | "approval"): BuildState {
