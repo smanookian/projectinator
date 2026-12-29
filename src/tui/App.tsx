@@ -411,7 +411,7 @@ export default function App(): React.ReactElement {
       const n = REPORT_TABS.length;
       if (key.leftArrow || input === "h") return setReportTab((t) => ((t + n - 1) % n) as ReportTab);
       if (key.rightArrow || input === "l") return setReportTab((t) => ((t + 1) % n) as ReportTab);
-      if (/^[1-3]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
+      if (/^[1-5]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
       if (input === "e" && reports) return setPhase("exportReport");
     }
     if (phase === "burndown" && selected && (key.leftArrow || key.rightArrow || input === "h" || input === "l")) {

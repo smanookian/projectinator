@@ -32,7 +32,7 @@ const PHASE_HINTS: Record<string, string> = {
   updateAsk: "y yes · n no",
   retro: NAV, history: NAV, transcripts: NAV, done: NAV, error: NAV, preview: NAV,
   burndown: "←/→ sprint · Esc back",
-  reports: "←/→ or 1-3 report · e export · Esc back",
+  reports: "←/→ or 1-5 report · e export · Esc back",
   exportReport: "↑↓ move · x export · Esc close",
   idea: TYPING, change: TYPING, rename: TYPING, addAsset: TYPING, setCap: TYPING,
   importProject: TYPING, saveTemplate: TYPING, intake: TYPING,

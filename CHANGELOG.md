@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.33.0 — 2026-12-29
+
+### Added
+- **Reports → Quality** (`4`): failed tests and reviews, the bugs they found, fix rounds,
+  escalations to a stronger model and runs stopped at a limit. Per model: how often its code was
+  right the first time, and what its rework cost. The tasks that needed rework, costliest first.
+- **Reports → Cycle time** (`5`): how long tasks take from first start to finish, fix rounds
+  included. The median, the 85% line ("most tasks finish within this"), a dot chart, the median
+  per role and the slowest tasks.
+- The status report export has a **Quality** section with the same numbers.
+
 ## 0.32.0 — 2026-12-29
 
 ### Added

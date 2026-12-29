@@ -12,6 +12,7 @@ import { MIN_SAMPLES, type Forecast } from "../forecast.js";
 import type { Burnup } from "../burnup.js";
 import type { CostBreakdown } from "../breakdown.js";
 import type { Capability } from "../types.js";
+import { computeCycleTime, computeQuality, reworkWhy } from "../quality.js";
 import { money, pct, duration, longDate } from "./format.js";
 
 export type Rag = "green" | "amber" | "red";
@@ -22,6 +23,7 @@ export const SECTIONS = [
   { id: "progress", label: "Progress", hint: "burn-up chart, work per epic" },
   { id: "forecast", label: "Forecast", hint: "time and money left, budget risk" },
   { id: "cost", label: "Cost", hint: "spend by epic, role and model; rework" },
+  { id: "quality", label: "Quality", hint: "failed tests and reviews, bugs, rework, cycle time" },
   { id: "risks", label: "Risks & issues", hint: "budget risk, failed tasks, decisions needed" },
   { id: "next", label: "Next steps", hint: "what gets built next" },
   { id: "team", label: "Team", hint: "which model plays each role" },
@@ -286,6 +288,48 @@ export function buildReportDoc(input: ReportInput): ReportDoc {
         { kind: "table", head: ["Model", "Spent", "Share", "Tasks", "Runs"], rows: sliceRows(b.byModel, (s) => input.modelName(s.key)), right: [1, 2, 3, 4] },
       ];
       return { id: "cost", title: "Cost", blocks };
+    },
+
+    quality: () => {
+      const q = computeQuality(state);
+      const c = computeCycleTime(state);
+      if (!q.byModel.length) return { id: "quality", title: "Quality", blocks: [{ kind: "text", text: "Nothing has run yet." }] };
+      const bugs = q.bugs.high + q.bugs.medium + q.bugs.low;
+      const rows: [string, string][] = [
+        ["Tests", `${plural(q.tests.runs, "run")}, ${q.tests.failed} failed`],
+        ["Reviews", `${plural(q.reviews.runs, "run")}, ${q.reviews.failed} failed`],
+        ["Bugs found", bugs ? `${bugs} (${q.bugs.high} high, ${q.bugs.medium} medium, ${q.bugs.low} low)` : "0"],
+        ["Code right first time", q.firstPass.tasks ? `${q.firstPass.passed} of ${plural(q.firstPass.tasks, "task")} (${pct(q.firstPass.passed / q.firstPass.tasks)})` : "—"],
+        ["Fix rounds", String(q.fixRounds)],
+        ["Escalated", `${plural(q.escalations, "task")} moved to a stronger model`],
+        ["Stopped at a limit", plural(q.errors, "run")],
+        ["Rework", q.totalCost > 0 ? `${money(q.reworkCost)} (${pct(q.reworkCost / q.totalCost)} of spend)` : money(0)],
+      ];
+      if (c.tasks.length) rows.push(["Cycle time", `median ${duration(c.median!)}, 85% of tasks within ${duration(c.p85!)}`]);
+      const blocks: Block[] = [{ kind: "facts", rows }];
+      blocks.push(
+        { kind: "heading", text: "By model" },
+        {
+          kind: "table",
+          head: ["Model", "Runs", "Right first time", "Stopped", "Rework"],
+          rows: q.byModel.map((m) => [input.modelName(m.modelId), String(m.runs), m.codeTasks ? `${m.firstPass} of ${m.codeTasks}` : "—", String(m.errors), money(m.reworkCost)]),
+          right: [1, 2, 3, 4],
+        },
+      );
+      if (q.tasks.length) {
+        blocks.push(
+          { kind: "heading", text: "Tasks that needed rework" },
+          {
+            kind: "table",
+            head: ["ID", "Task", "Runs", "Failed checks", "Bugs", "Why", "Rework"],
+            rows: q.tasks.slice(0, 12).map((t) => [t.taskId, t.title, String(t.runs), String(t.judgedFailed), String(t.bugs), reworkWhy(t), money(t.reworkCost)]),
+            right: [2, 3, 4, 6],
+          },
+        );
+        if (q.tasks.length > 12) blocks.push({ kind: "text", muted: true, text: `…and ${q.tasks.length - 12} more.` });
+      }
+      if (c.tasks.length) blocks.push({ kind: "text", muted: true, text: "Cycle time runs from a task's first start to its finish, fix rounds included." });
+      return { id: "quality", title: "Quality", blocks };
     },
 
     risks: () => {

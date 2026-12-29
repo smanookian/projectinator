@@ -35,8 +35,8 @@ describe("export dialog", () => {
     await key(" ");
     expect(reportSettings(dir).formats).toEqual(["pdf", "docx"]);
 
-    // Down to "Prepared for": PowerPoint, the 8 sections, status, title, project name, prepared by, prepared for.
-    for (let i = 0; i < 14; i++) await key(DOWN);
+    // Down to "Prepared for": PowerPoint, the 9 sections, status, title, project name, prepared by, prepared for.
+    for (let i = 0; i < 15; i++) await key(DOWN);
     expect(r.lastFrame()).toMatch(/→ Prepared for/);
     await key(ENTER);
     expect(typing.at(-1)).toBe(true);

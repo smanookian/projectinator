@@ -27,6 +27,7 @@ import { computeSprints, type SprintSummary } from "../sprints.js";
 import { computeForecast, type Forecast, type ForecastSample, type ForecastTask } from "../forecast.js";
 import { computeBurnup, type Burnup } from "../burnup.js";
 import { computeBreakdown, type CostBreakdown } from "../breakdown.js";
+import { computeCycleTime, computeQuality, type CycleTime, type Quality } from "../quality.js";
 import { expectedDurationMs } from "../calibration.js";
 import type { Candidate } from "../bakeoff.js";
 import { narrateRetro } from "../narrate.js";
@@ -662,6 +663,8 @@ export interface ProjectReports {
   forecast: Forecast;
   burnup: Burnup;
   breakdown: CostBreakdown;
+  quality: Quality;
+  cycleTime: CycleTime;
   budgetCap: number;
   spent: number;
 }
@@ -710,6 +713,8 @@ export function projectReports(dir: string): ProjectReports | null {
     forecast: computeForecast({ remaining, history, concurrency: prefs.concurrency, parallelCode: prefs.parallelCode, spent, budgetCap, draws: 1000 }),
     burnup: computeBurnup(state),
     breakdown: computeBreakdown(state),
+    quality: computeQuality(state),
+    cycleTime: computeCycleTime(state),
     budgetCap,
     spent,
   };

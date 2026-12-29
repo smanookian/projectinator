@@ -1,4 +1,5 @@
-// Reports — a project's forecast, burn-up and cost breakdown, one tab each (←/→ or 1-3).
+// Reports — a project's forecast, burn-up, cost breakdown, quality and cycle time, one tab each
+// (←/→ or 1-5).
 // Presentational: the numbers come from engine.projectReports, the tab from App.
 
 import React from "react";
@@ -9,10 +10,11 @@ import { MIN_SAMPLES, type Range } from "../forecast.js";
 import type { Capability } from "../types.js";
 import type { Burnup } from "../burnup.js";
 import type { CostSlice } from "../breakdown.js";
+import { reworkWhy, type CycleTime } from "../quality.js";
 import { money, pct, duration } from "../report/format.js";
 
-export const REPORT_TABS = ["Forecast", "Burn-up", "Cost"] as const;
-export type ReportTab = 0 | 1 | 2;
+export const REPORT_TABS = ["Forecast", "Burn-up", "Cost", "Quality", "Cycle time"] as const;
+export type ReportTab = 0 | 1 | 2 | 3 | 4;
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -192,11 +194,178 @@ function CostTab({ r, width, rows }: { r: ProjectReports; width: number; rows: n
   );
 }
 
+/** A table row: fixed-width cells, the first left-aligned, the rest right-aligned. */
+function Row({ cells, widths, head, color, tail }: { cells: string[]; widths: number[]; head?: boolean; color?: string; tail?: string }): React.ReactElement {
+  return (
+    <Text wrap="truncate-end" bold={head} color={head ? C.dim : (color ?? C.text)}>
+      {cells.map((c, i) => (i === 0 ? c.slice(0, widths[0]! - 1).padEnd(widths[0]!) : c.padStart(widths[i]!))).join("")}
+      {tail !== undefined ? <Text color={head ? C.dim : C.textMuted}>{`   ${tail}`}</Text> : null}
+    </Text>
+  );
+}
+
+function QualityTab({ r, width, rows }: { r: ProjectReports; width: number; rows: number }): React.ReactElement {
+  const q = r.quality;
+  if (q.totalCost <= 0 && !q.byModel.length) return <Text color={C.textMuted}>Nothing has run yet: quality shows once tasks are built, tested and reviewed.</Text>;
+  const bugs = q.bugs.high + q.bugs.medium + q.bugs.low;
+  const judged = (label: string, j: { runs: number; failed: number }) => (
+    <Text>
+      <Text color={C.dim}>{label} </Text>
+      <Text color={C.text} bold>{j.runs}</Text>
+      <Text color={C.textMuted}>{j.runs === 1 ? " run · " : " runs · "}</Text>
+      <Text color={j.failed ? C.warn : C.text} bold>{j.failed}</Text>
+      <Text color={C.textMuted}> failed   </Text>
+    </Text>
+  );
+  const nameW = Math.min(40, Math.max(16, width - 64));
+  const modelRows = Math.max(1, Math.min(q.byModel.length, Math.floor((rows - 12) / 2)));
+  const taskRows = Math.max(1, rows - 12 - modelRows);
+  return (
+    <Box flexDirection="column">
+      <Text wrap="truncate-end">
+        {judged("Tests", q.tests)}
+        {judged("Reviews", q.reviews)}
+        <Text color={C.dim}>Bugs </Text>
+        <Text color={C.text} bold>{bugs}</Text>
+        <Text color={C.textMuted}>{bugs ? ` (${q.bugs.high} high, ${q.bugs.medium} medium, ${q.bugs.low} low)` : ""}</Text>
+      </Text>
+      <Text wrap="truncate-end" color={C.textMuted}>
+        {"Code right first time "}
+        <Text color={C.text} bold>{q.firstPass.tasks ? `${q.firstPass.passed} of ${q.firstPass.tasks} (${pct(q.firstPass.passed / q.firstPass.tasks)})` : "—"}</Text>
+        {"   Rework "}
+        <Text color={q.reworkCost > 0 ? C.warn : C.text} bold>{money(q.reworkCost)}</Text>
+        {q.totalCost > 0 ? ` (${pct(q.reworkCost / q.totalCost)} of spend)` : ""}
+      </Text>
+      <Text wrap="truncate-end" color={C.textMuted}>
+        {`${q.fixRounds} fix round${q.fixRounds === 1 ? "" : "s"} · ${q.escalations} escalated to a stronger model · ${q.errors} stopped at a limit`}
+      </Text>
+      <Box marginTop={1} flexDirection="column">
+        <Text bold color={C.text}>By model</Text>
+        <Row head widths={[nameW, 6, 17, 9, 9]} cells={["Model", "Runs", "Right 1st time", "Stopped", "Rework"]} />
+        {q.byModel.slice(0, modelRows).map((m) => (
+          <Row key={m.modelId} widths={[nameW, 6, 17, 9, 9]} cells={[modelLabel(m.modelId), String(m.runs), m.codeTasks ? `${m.firstPass}/${m.codeTasks}` : "—", String(m.errors), money(m.reworkCost)]} />
+        ))}
+      </Box>
+      <Box marginTop={1} flexDirection="column">
+        <Text bold color={C.text}>Needed rework</Text>
+        {q.tasks.length ? (
+          <>
+            <Row head widths={[nameW, 6, 8, 6, 9]} cells={["Task", "Runs", "Failed", "Bugs", "Rework"]} tail="Why" />
+            {q.tasks.slice(0, taskRows).map((t) => (
+              <Row
+                key={t.taskId}
+                widths={[nameW, 6, 8, 6, 9]}
+                color={t.errors ? C.warn : C.text}
+                cells={[`${t.taskId} ${t.title}`, String(t.runs), String(t.judgedFailed), String(t.bugs), money(t.reworkCost)]}
+                tail={reworkWhy(t)}
+              />
+            ))}
+            {q.tasks.length > taskRows ? <Text color={C.textMuted}>{`${q.tasks.length - taskRows} more`}</Text> : null}
+          </>
+        ) : (
+          <Text color={C.textMuted}>Every task passed on its first run.</Text>
+        )}
+      </Box>
+    </Box>
+  );
+}
+
+/** One dot per finished task (in finish order) by how long it took, under the 85% line. */
+function CycleChart({ c, width, height }: { c: CycleTime; width: number; height: number }): React.ReactElement {
+  const axis = 8;
+  const colW = 2;
+  const room = Math.max(4, Math.floor((width - axis - 1) / colW));
+  const pts = c.tasks.slice(-room);
+  const max = Math.max(1, ...pts.map((p) => p.ms));
+  const lv = (ms: number) => Math.max(1, Math.round((ms / max) * height));
+  const p85 = c.p85 !== undefined ? lv(c.p85) : -1;
+  const rows: React.ReactElement[] = [];
+  for (let level = height; level >= 1; level--) {
+    const cells = pts.map((p) => (lv(p.ms) === level ? "d" : level === p85 ? "p" : " "));
+    const spans: React.ReactElement[] = [];
+    for (let i = 0; i < cells.length; ) {
+      let j = i;
+      while (j < cells.length && cells[j] === cells[i]) j++;
+      const kind = cells[i];
+      const text = (kind === "d" ? "● " : kind === "p" ? "┄┄" : "  ").repeat(j - i);
+      spans.push(<Text key={i} color={kind === "d" ? C.accent : C.warn}>{text}</Text>);
+      i = j;
+    }
+    const label = level === height ? duration(max) : level === p85 ? "85%" : level === 1 ? "0" : "";
+    rows.push(
+      <Text key={level} wrap="truncate-end">
+        <Text color={level === p85 && level !== height ? C.warn : C.dim}>{label.padStart(axis - 2)} │</Text>
+        {spans}
+      </Text>,
+    );
+  }
+  return (
+    <Box flexDirection="column">
+      {rows}
+      <Text color={C.dim}>{" ".repeat(axis - 2)} └{"─".repeat(pts.length * colW)}</Text>
+      <Text color={C.dim}>{" ".repeat(axis)}first{" ".repeat(Math.max(1, pts.length * colW - 13))}last done</Text>
+    </Box>
+  );
+}
+
+function CycleTab({ r, width, rows }: { r: ProjectReports; width: number; rows: number }): React.ReactElement {
+  const c = r.cycleTime;
+  if (!c.tasks.length) {
+    return (
+      <Text color={C.textMuted}>
+        {c.untimed ? `No timed task yet: the ${c.untimed} finished task${c.untimed === 1 ? "" : "s"} ran before Projectinator timed tasks (0.31).` : "No task has finished yet."}
+      </Text>
+    );
+  }
+  const slow = [...c.tasks].sort((a, b) => b.ms - a.ms).slice(0, 3);
+  return (
+    <Box flexDirection="column">
+      <Text wrap="truncate-end">
+        <Text color={C.dim}>Median </Text>
+        <Text color={C.text} bold>{duration(c.median!)}</Text>
+        <Text color={C.dim}>   85% of tasks finished within </Text>
+        <Text color={C.text} bold>{duration(c.p85!)}</Text>
+        <Text color={C.textMuted}>{`   ${c.tasks.length} task${c.tasks.length === 1 ? "" : "s"} timed${c.untimed ? `, ${c.untimed} from before timing` : ""}`}</Text>
+      </Text>
+      <Box marginTop={1}>
+        <CycleChart c={c} width={width} height={Math.max(4, Math.min(10, rows - 16))} />
+      </Box>
+      <Text color={C.textMuted}>From a task's first start to its finish, fix rounds included.</Text>
+      <Box marginTop={1} flexDirection="column">
+        <Text bold color={C.text}>By role (median)</Text>
+        {c.byRole.map((b) => (
+          <Text key={b.capability}>
+            <Text color={C.text}>{ROLE_META[b.capability].label.padEnd(12)}</Text>
+            <Text color={C.text} bold>{duration(b.median).padStart(9)}</Text>
+            <Text color={C.textMuted}>{`   ${b.tasks} task${b.tasks === 1 ? "" : "s"}`}</Text>
+          </Text>
+        ))}
+      </Box>
+      <Box marginTop={1} flexDirection="column">
+        <Text bold color={C.text}>Slowest</Text>
+        {slow.map((s) => (
+          <Text key={s.taskId} wrap="truncate-end">
+            <Text color={C.text} bold>{duration(s.ms).padStart(9)}</Text>
+            <Text color={C.text}>{`   ${s.taskId} ${s.title}`}</Text>
+            <Text color={C.textMuted}>{s.runs > 1 ? `   ${s.runs} runs` : ""}</Text>
+          </Text>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
 export function Reports({ reports, tab, width, rows, now = Date.now() }: { reports: ProjectReports; tab: ReportTab; width: number; rows: number; now?: number }): React.ReactElement {
+  const body =
+    tab === 0 ? <ForecastTab r={reports} now={now} />
+    : tab === 1 ? <BurnupTab r={reports} width={width} rows={rows} />
+    : tab === 2 ? <CostTab r={reports} width={width} rows={rows} />
+    : tab === 3 ? <QualityTab r={reports} width={width} rows={rows} />
+    : <CycleTab r={reports} width={width} rows={rows} />;
   return (
     <Box flexDirection="column">
       <Tabs tab={tab} />
-      {tab === 0 ? <ForecastTab r={reports} now={now} /> : tab === 1 ? <BurnupTab r={reports} width={width} rows={rows} /> : <CostTab r={reports} width={width} rows={rows} />}
+      {body}
     </Box>
   );
 }
