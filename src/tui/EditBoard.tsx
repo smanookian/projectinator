@@ -9,14 +9,14 @@ import { Box, Text, useInput, type Key } from "ink";
 import type { Capability, Difficulty, Task } from "../types.js";
 import { C, ROLE_META, TextField, useInputActive } from "./components.js";
 import { TaskBoard } from "./TaskBoard.js";
-import { byColumn, columnOf, firstCard, type BoardTask, type Col } from "./Kanban.js";
+import { COLUMNS, byColumn, columnOf, firstCard, type BoardTask, type Col } from "./Kanban.js";
 import { estimateTokens } from "../estimate.js";
 import { PRIORITIES, PRIORITY_LABEL, cleanCriteria, cleanLabels } from "../priority.js";
 
 const CAPS: Capability[] = ["plan", "design", "code", "review", "test", "ops"];
 const DIFFS: Difficulty[] = ["trivial", "low", "medium", "high"];
 
-type Prompt = { kind: "title" | "epic" | "deps" | "notes" | "acceptance" | "labels" | "filter" | "add"; draft: string };
+type Prompt = { kind: "title" | "epic" | "deps" | "notes" | "acceptance" | "labels" | "wip" | "filter" | "add"; draft: string; col?: Col };
 
 const LABEL: Record<Prompt["kind"], string> = {
   title: "Title",
@@ -25,6 +25,7 @@ const LABEL: Record<Prompt["kind"], string> = {
   notes: "Note (yours only, never sent to the model)",
   acceptance: "Done when (separate with ;)",
   labels: "Labels (space or comma)",
+  wip: "WIP limit (empty = none)",
   add: "New task",
   filter: "Filter",
 };
@@ -72,6 +73,7 @@ export const BOARD_KEYS: { keys: string; label: string }[] = [
   { keys: "c / f", label: "next role / next difficulty" },
   { keys: "K / J", label: "move the card up / down" },
   { keys: "/", label: "filter the cards (Esc clears)" },
+  { keys: "W", label: "WIP limit for the card's column" },
 ];
 
 export function EditBoard({
@@ -87,6 +89,8 @@ export function EditBoard({
   onBack,
   onTyping,
   onLog,
+  wip,
+  onWip,
 }: {
   tasks: Task[];
   /** The same tasks as board cards (status, column, spend, model). */
@@ -107,6 +111,9 @@ export function EditBoard({
   onTyping: (typing: boolean) => void;
   /** Deletes and undos, for the app's message log. */
   onLog?: (text: string) => void;
+  /** Column WIP limits, and where `W` saves a new one (boards without it have no limits). */
+  wip?: Partial<Record<Col, number>>;
+  onWip?: (col: Exclude<Col, "done">, limit: number | undefined) => void;
 }): React.ReactElement {
   const active = useInputActive();
   const [selectedId, setSelectedId] = useState<string | undefined>(() => firstCard(view));
@@ -178,6 +185,10 @@ export function EditBoard({
     queueMicrotask(() => { justSubmitted.current = false; });
     const text = p.draft.trim();
     if (p.kind === "filter") setFilter(text);
+    else if (p.kind === "wip" && p.col && p.col !== "done") {
+      const n = Number.parseInt(text, 10);
+      onWip?.(p.col, Number.isFinite(n) && n > 0 ? n : undefined);
+    }
     else if (p.kind === "add") {
       if (text) {
         const id = nextId();
@@ -227,6 +238,13 @@ export function EditBoard({
     if (input === "a") return setPrompt({ kind: "add", draft: "" });
     if (input === "u") return undo();
     if (!selected) return;
+    if (input === "W" && onWip) {
+      const done = new Set(view.filter((t) => t.status === "done" || t.status === "skipped").map((t) => t.id));
+      const me = view.find((t) => t.id === selected.id);
+      const col = me ? columnOf(me, done) : "backlog";
+      if (col === "done") return setMessage("Done has no WIP limit: work there is finished.");
+      return setPrompt({ kind: "wip", col, draft: wip?.[col] ? String(wip[col]) : "" });
+    }
     if (input === "K") return reorder(-1);
     if (input === "J") return reorder(1);
     if (input === "n") return setPrompt({ kind: "notes", draft: selected.notes ?? "" });
@@ -256,7 +274,7 @@ export function EditBoard({
 
   const line = prompt ? (
     <Box>
-      <Text color={C.accent}>{`${LABEL[prompt.kind]}: `}</Text>
+      <Text color={C.accent}>{`${prompt.kind === "wip" ? `WIP limit for ${labels?.[prompt.col!] ?? COLUMNS.find((c) => c.key === prompt.col)?.label} (empty = none)` : LABEL[prompt.kind]}: `}</Text>
       {/* Keyed so each prompt starts from its own text, not the last prompt's. */}
       {/* Functional update: the field can report a change after submit closed the prompt,
           and a stale `{ ...prompt }` would reopen it. */}
@@ -281,6 +299,8 @@ export function EditBoard({
       onSelect={setSelectedId}
       maxPerCol={maxPerCol}
       labels={labels}
+      wip={wip}
+      epicSource={view}
       hints="e edit · a add · d delete · u undo"
       prompt={line}
       navDisabled={prompt !== null}

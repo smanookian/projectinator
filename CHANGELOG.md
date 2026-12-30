@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.37.0 — 2026-12-30
+
+### Added
+- **Cumulative flow** (Reports, tab 7): how many tasks sat in Backlog, Ready, In progress and Done
+  over the build, as stacked bands, with where work waited most. Over time when the runs were
+  timed, by run otherwise.
+- **WIP limits**: `W` on a project board sets a limit for the selected card's column (empty clears
+  it). A column over its limit turns warning-coloured and shows `3/2!`. The In progress limit also
+  caps how many of the project's tasks run at once.
+- **Epic colours**: each epic gets a colour, shown as a strip on its cards and in the details pane
+  (boards with more than one epic). Filtering doesn't change them.
+
 ## 0.36.0 — 2026-12-30
 
 ### Added

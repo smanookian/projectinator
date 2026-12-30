@@ -54,7 +54,12 @@ export interface BuildState {
   scopeAt?: Record<string, number>;
   /** The last status-report export's choices and fields (report/content.ts). */
   report?: ReportSettings;
+  /** Work-in-progress limits per board column. Over the limit the column turns warning-coloured;
+   *  the In progress limit also caps how many of this project's tasks run at once. */
+  wip?: Partial<Record<WipColumn, number>>;
 }
+
+export type WipColumn = "backlog" | "notStarted" | "inProgress";
 
 export function newBuildState(id: string, tasks: Task[], idea?: string, mode?: "auto" | "approval"): BuildState {
   return { id, idea, mode, tasks, outcomes: [], totalCost: 0, status: "running" };

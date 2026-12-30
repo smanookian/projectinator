@@ -1,5 +1,5 @@
-// Reports — a project's forecast, burn-up, cost breakdown, quality, cycle time and critical path,
-// one tab each (←/→ or 1-6).
+// Reports — a project's forecast, burn-up, cost breakdown, quality, cycle time, critical path and
+// cumulative flow, one tab each (←/→ or 1-7).
 // Presentational: the numbers come from engine.projectReports, the tab from App.
 
 import React from "react";
@@ -12,9 +12,10 @@ import type { Burnup } from "../burnup.js";
 import type { CostSlice } from "../breakdown.js";
 import { reworkWhy, type CycleTime } from "../quality.js";
 import { money, pct, duration } from "../report/format.js";
+import { FLOW_BANDS, type Flow, type FlowBand, type FlowPoint } from "../cfd.js";
 
-export const REPORT_TABS = ["Forecast", "Burn-up", "Cost", "Quality", "Cycle time", "Critical path"] as const;
-export type ReportTab = 0 | 1 | 2 | 3 | 4 | 5;
+export const REPORT_TABS = ["Forecast", "Burn-up", "Cost", "Quality", "Cycle time", "Critical path", "Flow"] as const;
+export type ReportTab = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -405,6 +406,79 @@ export function CriticalTab({ r, rows }: { r: ProjectReports; rows: number }): R
   );
 }
 
+const BAND_LABEL: Record<FlowBand, string> = { done: "Done", inProgress: "In progress", ready: "Ready", backlog: "Backlog" };
+const bandColor = (b: FlowBand) => (b === "done" ? C.good : b === "inProgress" ? C.info : b === "ready" ? C.warn : C.dim);
+
+/** Stacked columns, one per moment: Done at the bottom, then In progress, Ready, Backlog. */
+function FlowChart({ f, width, height }: { f: Flow; width: number; height: number }): React.ReactElement {
+  const axis = 5;
+  const cols = Math.max(4, Math.min(width - axis - 1, 120));
+  // Resample to the chart's width (nearest point): a short build stretches, a long one thins.
+  const n = cols;
+  const pts = Array.from({ length: n }, (_, i) => f.points[Math.round((i * (f.points.length - 1)) / Math.max(1, n - 1))]!);
+  const total = (p: FlowPoint) => p.done + p.inProgress + p.ready + p.backlog;
+  const max = Math.max(1, ...pts.map(total));
+  const rows: React.ReactElement[] = [];
+  for (let level = height; level >= 1; level--) {
+    const cell = (p: FlowPoint): FlowBand | " " => {
+      let acc = 0;
+      for (const b of FLOW_BANDS) {
+        acc += p[b];
+        if (Math.round((acc / max) * height) >= level) return b;
+      }
+      return " ";
+    };
+    const cells = pts.map(cell);
+    const spans: React.ReactElement[] = [];
+    for (let i = 0; i < cells.length; ) {
+      let j = i;
+      while (j < cells.length && cells[j] === cells[i]) j++;
+      const b = cells[i]!;
+      spans.push(<Text key={i} color={b === " " ? undefined : bandColor(b)}>{(b === " " ? " " : "█").repeat(j - i)}</Text>);
+      i = j;
+    }
+    rows.push(
+      <Text key={level} wrap="truncate-end">
+        <Text color={C.dim}>{(level === height ? String(max) : level === 1 ? "0" : "").padStart(axis - 2)} │</Text>
+        {spans}
+      </Text>,
+    );
+  }
+  return (
+    <Box flexDirection="column">
+      {rows}
+      <Text color={C.dim}>{" ".repeat(axis - 2)} └{"─".repeat(pts.length)}</Text>
+      <Text color={C.dim}>{" ".repeat(axis)}{f.axis === "time" ? "start" : "first run"}{" ".repeat(Math.max(1, pts.length - 13))}now</Text>
+    </Box>
+  );
+}
+
+export function FlowTab({ r, width, rows }: { r: ProjectReports; width: number; rows: number }): React.ReactElement {
+  const f = r.flow;
+  if (!f.insight) return <Text color={C.textMuted}>Nothing has run yet: the flow shows how tasks move through the columns once a build starts.</Text>;
+  const last = f.points.at(-1)!;
+  return (
+    <Box flexDirection="column">
+      <Text wrap="truncate-end">
+        {[...FLOW_BANDS].reverse().map((b) => (
+          <Text key={b}>
+            <Text color={bandColor(b)}>█ </Text>
+            <Text color={C.text}>{BAND_LABEL[b]} </Text>
+            <Text color={C.textMuted}>{`${last[b]}${b === "done" ? "" : ` (avg ${Math.round(f.avg[b] * 10) / 10})`}   `}</Text>
+          </Text>
+        ))}
+      </Text>
+      <Box marginTop={1}>
+        <FlowChart f={f} width={width} height={Math.max(5, Math.min(14, rows - 12))} />
+      </Box>
+      <Box marginTop={1}><Text color={C.text} wrap="wrap">{f.insight}</Text></Box>
+      <Text color={C.textMuted} wrap="wrap">
+        {`A band that widens is where work piles up. ${f.axis === "time" ? "Across the build's time." : "By run, in order (these runs weren't timed)."} Backlog waits on another task, Ready could start, In progress has started (or went back for a fix).`}
+      </Text>
+    </Box>
+  );
+}
+
 export function Reports({ reports, tab, width, rows, now = Date.now() }: { reports: ProjectReports; tab: ReportTab; width: number; rows: number; now?: number }): React.ReactElement {
   const body =
     tab === 0 ? <ForecastTab r={reports} now={now} />
@@ -412,7 +486,8 @@ export function Reports({ reports, tab, width, rows, now = Date.now() }: { repor
     : tab === 2 ? <CostTab r={reports} width={width} rows={rows} />
     : tab === 3 ? <QualityTab r={reports} width={width} rows={rows} />
     : tab === 4 ? <CycleTab r={reports} width={width} rows={rows} />
-    : <CriticalTab r={reports} rows={rows} />;
+    : tab === 5 ? <CriticalTab r={reports} rows={rows} />
+    : <FlowTab r={reports} width={width} rows={rows} />;
   return (
     <Box flexDirection="column">
       <Tabs tab={tab} />

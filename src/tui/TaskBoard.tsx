@@ -7,7 +7,7 @@ import React, { useEffect } from "react";
 import { Box, Text, useInput } from "ink";
 import { C, ROLE_META, useInputActive } from "./components.js";
 import { roleGlyph } from "./icons.js";
-import { Kanban, COLUMNS, byColumn, clock, firstCard, type BoardTask, type Col } from "./Kanban.js";
+import { Kanban, COLUMNS, byColumn, clock, epicColors, firstCard, type BoardTask, type Col } from "./Kanban.js";
 import { PRIORITY_LABEL } from "../priority.js";
 
 /** Rows the details pane takes (border 2 + title bar 1 + 4 field rows + labels + done-when +
@@ -42,9 +42,12 @@ export function TaskDetails({
   doneIds,
   hints,
   prompt,
+  epicColor,
 }: {
   task: BoardTask | undefined;
   doneIds: Set<string>;
+  /** The epic's colour on the board (the strip on its cards). */
+  epicColor?: string;
   /** Keys for this pane, shown on the right of its title bar. */
   hints?: string;
   /** An edit field, confirmation or warning, on the last row. */
@@ -80,7 +83,7 @@ export function TaskDetails({
                 {status}{t.verdict ? <Text color={t.verdict === "FAIL" ? C.bad : t.verdict === "PASS*" ? C.warn : C.good}>{` · ${t.verdict}`}</Text> : null}
               </Text>
             ))}
-            {field("epic", t.epic || "General")}
+            {field("epic", epicColor ? <Text wrap="truncate-end"><Text color={epicColor}>▌</Text><Text color={C.text}>{t.epic || "General"}</Text></Text> : t.epic || "General")}
             {field("depends", deps.length ? deps.map((d) => `${d}${doneIds.has(d) ? " ✓" : ""}`).join(", ") : "—")}
           </Box>
           <Box flexDirection="column" flexBasis="50%" flexGrow={1}>
@@ -116,6 +119,8 @@ export function TaskBoard({
   prompt,
   navDisabled,
   labels,
+  wip,
+  epicSource,
 }: {
   tasks: BoardTask[];
   selectedId: string | undefined;
@@ -126,6 +131,9 @@ export function TaskBoard({
   prompt?: React.ReactNode;
   navDisabled?: boolean;
   labels?: Partial<Record<Col, string>>;
+  wip?: Partial<Record<Col, number>>;
+  /** The whole board when `tasks` is filtered (keeps epic colours put). */
+  epicSource?: { epic?: string }[];
 }): React.ReactElement {
   const active = useInputActive();
   const current = tasks.find((t) => t.id === selectedId);
@@ -141,12 +149,13 @@ export function TaskBoard({
   }, { isActive: active && !navDisabled });
 
   const doneIds = new Set(tasks.filter((t) => t.status === "done" || t.status === "skipped").map((t) => t.id));
+  const colors = epicColors(epicSource ?? tasks);
   return (
     // flexGrow + default shrink: callers place this in a row Box, where a fixed-size child
     // would take its content width (long titles) and run past the pane.
     <Box flexDirection="column" flexGrow={1}>
-      <Kanban tasks={tasks} maxPerCol={maxPerCol} selectedId={current?.id ?? ""} labels={labels} />
-      {showDetails ? <TaskDetails task={current} doneIds={doneIds} hints={hints} prompt={prompt} /> : null}
+      <Kanban tasks={tasks} maxPerCol={maxPerCol} selectedId={current?.id ?? ""} labels={labels} wip={wip} epicSource={epicSource} />
+      {showDetails ? <TaskDetails task={current} doneIds={doneIds} hints={hints} prompt={prompt} epicColor={colors.size > 1 ? colors.get(current?.epic || "General") : undefined} /> : null}
     </Box>
   );
 }

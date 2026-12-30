@@ -79,6 +79,7 @@ import {
   projectReports,
   projectStandup,
   quickStandup,
+  setProjectWip,
   lastSeen,
   markSeen,
   getRetroNarrative,
@@ -483,7 +484,7 @@ export default function App(): React.ReactElement {
       const n = REPORT_TABS.length;
       if (key.leftArrow || input === "h") return setReportTab((t) => ((t + n - 1) % n) as ReportTab);
       if (key.rightArrow || input === "l") return setReportTab((t) => ((t + 1) % n) as ReportTab);
-      if (/^[1-6]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
+      if (/^[1-7]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
       if (input === "e" && reports) return setPhase("exportReport");
     }
     if (phase === "burndown" && selected && (key.leftArrow || key.rightArrow || input === "h" || input === "l")) {
@@ -1544,6 +1545,11 @@ export default function App(): React.ReactElement {
             onBack={() => { setBoardTyping(false); setPhase("projectActions"); }}
             onTyping={setBoardTyping}
             onLog={(text) => pushLog(text)}
+            wip={selected.state.wip}
+            onWip={(col, limit) => {
+              setProjectWip(selected.dir, col, limit);
+              reselect(selected.dir);
+            }}
           />
         </Box>
       </Box>
@@ -2569,6 +2575,7 @@ export default function App(): React.ReactElement {
             selectedId={liveId}
             onSelect={setLiveSel}
             showDetails={showDetails && !showLive}
+            wip={targetWorkspace && selected?.dir === targetWorkspace ? selected.state.wip : undefined}
             hints="v live · p pause · a add · r remove · x stop"
             navDisabled={!!(gate || steer)}
             maxPerCol={Math.max(1, termRows - 8 - (termRows >= 30 ? 2 : 0) - (gate || steer ? 9 : 0) - (showLive ? liveRows : showDetails ? DETAILS_ROWS : 0))}

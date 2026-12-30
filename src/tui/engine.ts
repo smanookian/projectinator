@@ -29,6 +29,7 @@ import { computeBurnup, type Burnup } from "../burnup.js";
 import { computeBreakdown, type CostBreakdown } from "../breakdown.js";
 import { computeCycleTime, computeQuality, type CycleTime, type Quality } from "../quality.js";
 import { computeCriticalPath, type CriticalPath } from "../critical-path.js";
+import { computeFlow, type Flow } from "../cfd.js";
 import { computeStandup, type Standup } from "../standup.js";
 import { PRIORITY_LABEL, parkedIds } from "../priority.js";
 import type { LiveEntry } from "../live-feed.js";
@@ -38,7 +39,7 @@ import { narrateRetro } from "../narrate.js";
 import { decomposeIdea } from "../pm.js";
 import { assessIntake, type IntakeQuestion } from "../intake.js";
 import { councilEpics, type Epic, type CouncilResult } from "../council.js";
-import { newBuildState, loadState, saveState, completedIds, type BuildState, type Sprint } from "../build-state.js";
+import { newBuildState, loadState, saveState, completedIds, type BuildState, type Sprint, type WipColumn } from "../build-state.js";
 import { PROFILES, profileWithScripts, type StackProfile, type StackProfileId } from "../stack.js";
 
 const PROVIDER_KEYS: Record<Exclude<Provider, "local">, string[]> = {
@@ -540,6 +541,18 @@ export function saveProjectTasks(dir: string, tasks: Task[]): void {
   }
 }
 
+/** Set (or clear, with undefined) a board column's WIP limit for a project. */
+export function setProjectWip(dir: string, col: WipColumn, limit: number | undefined): void {
+  const p = join(dir, "build-state.json");
+  const s = loadState(p);
+  if (!s) return;
+  const wip = { ...s.wip };
+  if (limit && limit > 0) wip[col] = Math.floor(limit);
+  else delete wip[col];
+  s.wip = Object.keys(wip).length ? wip : undefined;
+  saveState(s, p);
+}
+
 /** Export a project's backlog as Markdown + CSV into its folder. Returns the paths. */
 export function exportProject(dir: string): { md: string; csv: string } {
   const state = loadState(join(dir, "build-state.json"));
@@ -705,6 +718,7 @@ export interface ProjectReports {
   quality: Quality;
   cycleTime: CycleTime;
   critical: CriticalPath;
+  flow: Flow;
   /** Task id → title and role, for the pages that list tasks by id. */
   tasks: Record<string, { title: string; capability: Capability }>;
   budgetCap: number;
@@ -760,6 +774,7 @@ export function projectReports(dir: string): ProjectReports | null {
     quality: computeQuality(state),
     cycleTime: computeCycleTime(state),
     critical: computeCriticalPath(remaining.map((t) => ({ id: t.id, dependsOn: t.dependsOn, ms: t.estMs }))),
+    flow: computeFlow(state),
     tasks: Object.fromEntries(state.tasks.map((t) => [t.id, { title: t.title, capability: t.capability }])),
     budgetCap,
     spent,
@@ -1194,7 +1209,8 @@ export function startBuild(
     replan: (info) => replanTask(info, availableProviders(), workspace),
     execute: executor,
     registry,
-    concurrency: opts.concurrency,
+    // The project's In progress WIP limit caps how many of its tasks run at once.
+    concurrency: Math.max(1, Math.min(opts.concurrency, state.wip?.inProgress ?? Infinity)),
     seedOutcomes: opts.seedOutcomes,
     onGate: opts.onGate,
     isolate,
