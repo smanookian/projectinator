@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.34.0 — 2026-12-30
+
+### Added
+- **Undo instead of "are you sure?":** `d` on a board deletes the card at once and `u` brings it
+  back. `u` undoes any board change, last first (title, role, moves, dependencies…).
+- **Deleting a project** moves it to a trash and the status bar says `u to undo`. It stays in
+  the trash for 7 days (`~/.projectinator/trash`), so it can still be recovered by hand after you quit.
+- **Messages (`L`):** every message the app gave you this session (pushed, exported, deleted,
+  errors), newest first. They used to vanish with the next action.
+
 ## 0.33.0 — 2026-12-29
 
 ### Added

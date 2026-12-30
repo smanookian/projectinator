@@ -15,10 +15,7 @@ import { estimateTokens } from "../estimate.js";
 const CAPS: Capability[] = ["plan", "design", "code", "review", "test", "ops"];
 const DIFFS: Difficulty[] = ["trivial", "low", "medium", "high"];
 
-type Prompt =
-  | { kind: "title" | "epic" | "deps" | "notes" | "filter"; draft: string }
-  | { kind: "add"; draft: string }
-  | { kind: "delete" };
+type Prompt = { kind: "title" | "epic" | "deps" | "notes" | "filter" | "add"; draft: string };
 
 const LABEL: Record<Prompt["kind"], string> = {
   title: "Title",
@@ -27,8 +24,15 @@ const LABEL: Record<Prompt["kind"], string> = {
   notes: "Note (yours only, never sent to the model)",
   add: "New task",
   filter: "Filter",
-  delete: "",
 };
+
+/** One board change, so `u` can take it back. */
+interface Change {
+  label: string;
+  before: Task[];
+  after: Task[];
+}
+const UNDO_DEPTH = 50;
 
 /** Cards matching every word of `query` (in the id, title, epic, role, difficulty, status or
  *  note). Each card keeps the column it has on the whole board: a card whose dependency is
@@ -51,7 +55,8 @@ export const BOARD_KEYS: { keys: string; label: string }[] = [
   { keys: "g / G", label: "top / bottom of column" },
   { keys: "e", label: "edit the title" },
   { keys: "a", label: "add a task to this epic" },
-  { keys: "d", label: "delete (asks first)" },
+  { keys: "d", label: "delete (u brings it back)" },
+  { keys: "u", label: "undo the last change" },
   { keys: "n", label: "note" },
   { keys: "E", label: "epic" },
   { keys: "D", label: "depends on" },
@@ -72,6 +77,7 @@ export function EditBoard({
   onKey,
   onBack,
   onTyping,
+  onLog,
 }: {
   tasks: Task[];
   /** The same tasks as board cards (status, column, spend, model). */
@@ -90,6 +96,8 @@ export function EditBoard({
   onBack: () => void;
   /** True while a prompt owns the keyboard (so the app's single-key shortcuts stay off). */
   onTyping: (typing: boolean) => void;
+  /** Deletes and undos, for the app's message log. */
+  onLog?: (text: string) => void;
 }): React.ReactElement {
   const active = useInputActive();
   const [selectedId, setSelectedId] = useState<string | undefined>(() => firstCard(view));
@@ -104,12 +112,33 @@ export function EditBoard({
   const justSubmitted = useRef(false);
   const setPrompt = (p: Prompt | null) => {
     setPromptState(p);
-    onTyping(p !== null); // a prompt (even the delete y/n) owns the keyboard
+    onTyping(p !== null); // a prompt owns the keyboard
   };
   const selected = tasks.find((t) => t.id === selectedId);
   const locked = !!selected && doneIds.has(selected.id);
 
-  const update = (id: string, patch: Partial<Task>) => onChange(tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  // Every change goes through here, so `u` can undo it.
+  const history = useRef<Change[]>([]);
+  const change = (next: Task[], label: string) => {
+    history.current = [...history.current.slice(1 - UNDO_DEPTH), { label, before: tasks, after: next }];
+    onChange(next);
+  };
+  const undo = () => {
+    const last = history.current.at(-1);
+    if (!last) return setMessage("Nothing to undo.");
+    history.current = history.current.slice(0, -1);
+    // The board can change under us (a build finishing a task): don't roll that back.
+    if (JSON.stringify(last.after) !== JSON.stringify(tasks)) {
+      history.current = [];
+      return setMessage("The board changed since then, so there's nothing to undo.");
+    }
+    onChange(last.before);
+    const msg = `Undid: ${last.label}.`;
+    setMessage(msg);
+    onLog?.(msg);
+  };
+
+  const update = (id: string, patch: Partial<Task>, label: string) => change(tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)), `${label} of ${id}`);
 
   const nextId = () => {
     const ids = new Set(tasks.map((t) => t.id));
@@ -132,7 +161,7 @@ export function EditBoard({
     const a = next.findIndex((t) => t.id === selected.id);
     const b = next.findIndex((t) => t.id === neighbour.id);
     [next[a], next[b]] = [next[b]!, next[a]!];
-    onChange(next);
+    change(next, `move ${selected.id}`);
   };
 
   const submit = (p: Prompt & { draft: string }) => {
@@ -143,34 +172,32 @@ export function EditBoard({
     else if (p.kind === "add") {
       if (text) {
         const id = nextId();
-        onChange([...tasks, { id, title: text, capability: "code", difficulty: "low", dependsOn: [], epic: selected?.epic || "General", estTokens: estimateTokens("code", "low") }]);
+        change([...tasks, { id, title: text, capability: "code", difficulty: "low", dependsOn: [], epic: selected?.epic || "General", estTokens: estimateTokens("code", "low") }], `add ${id}`);
         setSelectedId(id);
       }
     } else if (selected) {
-      if (p.kind === "title") update(selected.id, { title: text || selected.title });
-      else if (p.kind === "epic") update(selected.id, { epic: text || selected.epic });
-      else if (p.kind === "notes") update(selected.id, { notes: text || undefined });
+      if (p.kind === "title") update(selected.id, { title: text || selected.title }, "title");
+      else if (p.kind === "epic") update(selected.id, { epic: text || selected.epic }, "epic");
+      else if (p.kind === "notes") update(selected.id, { notes: text || undefined }, "note");
       else if (p.kind === "deps") {
         const ids = new Set(tasks.map((t) => t.id));
         const deps = text.split(/[\s,]+/).filter((d) => d && d !== selected.id && ids.has(d));
-        update(selected.id, { dependsOn: [...new Set(deps)] });
+        update(selected.id, { dependsOn: [...new Set(deps)] }, "dependencies");
       }
     }
     setPrompt(null);
   };
 
+  const remove = (task: Task) => {
+    const ix = tasks.findIndex((t) => t.id === task.id);
+    const rest = tasks.filter((t) => t.id !== task.id);
+    change(rest.map((t) => ({ ...t, dependsOn: (t.dependsOn ?? []).filter((d) => d !== task.id) })), `delete ${task.id}`);
+    setSelectedId(rest[Math.min(ix, rest.length - 1)]?.id);
+    setMessage(`Deleted ${task.id} · u to undo`);
+    onLog?.(`Deleted ${task.id} ${task.title}.`);
+  };
+
   useInput((input, key) => {
-    if (prompt?.kind === "delete") {
-      if (input === "y" && selected) {
-        const ix = tasks.findIndex((t) => t.id === selected.id);
-        const rest = tasks.filter((t) => t.id !== selected.id);
-        onChange(rest.map((t) => ({ ...t, dependsOn: (t.dependsOn ?? []).filter((d) => d !== selected.id) })));
-        setSelectedId(rest[Math.min(ix, rest.length - 1)]?.id);
-        setMessage(`Deleted ${selected.id}.`);
-      }
-      setPrompt(null);
-      return;
-    }
     if (prompt) {
       if (key.escape) {
         if (prompt.kind === "filter") setFilter(""); // Esc on the filter clears it
@@ -187,6 +214,7 @@ export function EditBoard({
     if (typeof handled === "string") return setMessage(handled);
     if (handled) return;
     if (input === "a") return setPrompt({ kind: "add", draft: "" });
+    if (input === "u") return undo();
     if (!selected) return;
     if (input === "K") return reorder(-1);
     if (input === "J") return reorder(1);
@@ -198,25 +226,23 @@ export function EditBoard({
     }
     if (input === "e") setPrompt({ kind: "title", draft: selected.title });
     else if (input === "D") setPrompt({ kind: "deps", draft: (selected.dependsOn ?? []).join(" ") });
-    else if (input === "d") setPrompt({ kind: "delete" });
+    else if (input === "d") remove(selected);
     else if (input === "c") {
       const cap = CAPS[(CAPS.indexOf(selected.capability) + 1) % CAPS.length]!;
-      update(selected.id, { capability: cap, estTokens: estimateTokens(cap, selected.difficulty) });
+      update(selected.id, { capability: cap, estTokens: estimateTokens(cap, selected.difficulty) }, "role");
     } else if (input === "f") {
       const diff = DIFFS[(DIFFS.indexOf(selected.difficulty) + 1) % DIFFS.length]!;
-      update(selected.id, { difficulty: diff, estTokens: estimateTokens(selected.capability, diff) });
+      update(selected.id, { difficulty: diff, estTokens: estimateTokens(selected.capability, diff) }, "difficulty");
     }
   }, { isActive: active });
 
-  const line = prompt?.kind === "delete" ? (
-    <Text color={C.warn}>{`Delete ${selected?.id ?? ""}? y to delete, any other key keeps it`}</Text>
-  ) : prompt ? (
+  const line = prompt ? (
     <Box>
       <Text color={C.accent}>{`${LABEL[prompt.kind]}: `}</Text>
       {/* Keyed so each prompt starts from its own text, not the last prompt's. */}
       {/* Functional update: the field can report a change after submit closed the prompt,
           and a stale `{ ...prompt }` would reopen it. */}
-      <TextField key={`${prompt.kind}-${selectedId}`} value={prompt.draft} onChange={(v) => setPromptState((p) => (p && p.kind !== "delete" ? { ...p, draft: v } : p))} onSubmit={() => submit(prompt)} />
+      <TextField key={`${prompt.kind}-${selectedId}`} value={prompt.draft} onChange={(v) => setPromptState((p) => (p ? { ...p, draft: v } : p))} onSubmit={() => submit(prompt)} />
     </Box>
   ) : message ? (
     <Text color={C.warn} wrap="truncate-end">{message}</Text>
@@ -237,7 +263,7 @@ export function EditBoard({
       onSelect={setSelectedId}
       maxPerCol={maxPerCol}
       labels={labels}
-      hints="e edit · a add · d delete"
+      hints="e edit · a add · d delete · u undo"
       prompt={line}
       navDisabled={prompt !== null}
     />

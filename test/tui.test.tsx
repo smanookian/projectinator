@@ -314,7 +314,7 @@ describe("EditBoard (edit on the project board)", () => {
     unmount();
   });
 
-  it("edits a title in place, adds a task, and deletes only after y", async () => {
+  it("edits a title in place, adds a task, deletes it, and u brings it back", async () => {
     const { k, saved, unmount } = mount();
     await k("e");
     await k(" now");
@@ -325,11 +325,9 @@ describe("EditBoard (edit on the project board)", () => {
     await k("\r");
     expect(saved.tasks.map((t) => t.title)).toContain("write docs");
     await k("d");
-    await k("n"); // anything but y keeps it
-    expect(saved.tasks.map((t) => t.title)).toContain("write docs");
-    await k("d");
-    await k("y");
     expect(saved.tasks.map((t) => t.title)).not.toContain("write docs");
+    await k("u");
+    expect(saved.tasks.map((t) => t.title)).toContain("write docs");
     unmount();
   });
 });

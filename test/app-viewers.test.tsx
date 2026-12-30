@@ -333,7 +333,7 @@ describe.skipIf(!hasGit)("project screen audit", () => {
     "Budget cap:",
     "Save as template",
     "Rename",
-    "Delete",
+    // Delete has no screen any more: it deletes at once, u undoes (test/undo.test.tsx).
   ];
   it("every project sub-screen opens and Esc comes back", async () => {
     const dir = fixtureDir("test-audit-fixture");

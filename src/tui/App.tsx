@@ -2,10 +2,11 @@
 // Dead simple: type what you want, confirm the cost, watch it build.
 
 import { join } from "node:path";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Reports, REPORT_TABS, type ReportTab } from "./Reports.js";
 import { ExportReport } from "./ExportReport.js";
 import { Palette, type PaletteItem } from "./Palette.js";
+import { MessageLog, type LogEntry } from "./MessageLog.js";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { Spinner, StatusMessage } from "@inkjs/ui";
 import InkSpinner from "ink-spinner"; // a Text-based spinner, safe as an inline glyph inside <Text>
@@ -60,6 +61,9 @@ import {
   renameProject,
   duplicateProject,
   deleteProject,
+  restoreProject,
+  purgeTrash,
+  TRASH_DAYS,
   saveProjectTasks,
   exportProject,
   exportJira,
@@ -103,17 +107,19 @@ const verdictLabel = (v: Verdict, capability: Capability): "PASS" | "PASS*" | "F
   !v.passed ? "FAIL" : v.runtimeChecked || capability !== "test" ? "PASS" : "PASS*";
 
 type Phase =
-  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "confirmDelete" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "exportReport" | "palette" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
+  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "exportReport" | "palette" | "log" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
   | "idea" | "change" | "stack" | "assessing" | "intake" | "planMode" | "council" | "approveEpics" | "planning" | "plan" | "board" | "building" | "done" | "error" | "setCap";
 
 /** Wizard steps, small prompts and Settings float as a dialog over the last page. */
 const DIALOG_PHASES: Partial<Record<Phase, true>> = {
   settings: true, idea: true, change: true, stack: true, assessing: true, intake: true, planMode: true,
   council: true, approveEpics: true, planning: true, plan: true, setCap: true, rename: true,
-  confirmDelete: true, addAsset: true, importProject: true, saveTemplate: true, importTemplate: true,
+  addAsset: true, importProject: true, saveTemplate: true, importTemplate: true,
   tplActions: true, exportMenu: true, deployMenu: true, deploying: true, filterEpic: true, publish: true, find: true,
-  models: true, update: true, updateAsk: true, exportReport: true, palette: true,
+  models: true, update: true, updateAsk: true, exportReport: true, palette: true, log: true,
 };
+
+const shortIdea = (s: string, max = 40) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /** Pages the sidebar can take focus on and navigate away from — not mid-build, not while a
  *  board editor or other text field owns the keyboard. */
@@ -167,7 +173,37 @@ export default function App(): React.ReactElement {
   const [renameDraft, setRenameDraft] = useState("");
   const [viewMode, setViewMode] = useState<"board" | "list">("board");
   const [epicFilter, setEpicFilter] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string>("");
+  // Status messages: `flash` shows on the page that set it; every message also goes into the
+  // log (L), and some show for a few seconds in the status bar (`toast`) wherever you are.
+  const [flash, showFlash] = useState<string>("");
+  const [log, setLog] = useState<LogEntry[]>([]);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const pushLog = (text: string, toastText?: string) => {
+    setLog((l) => [...l.slice(-199), { at: Date.now(), text }]);
+    if (toastText) {
+      setToast(toastText);
+      clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => setToast(""), 8000);
+    }
+  };
+  const setFlash = (text: string) => {
+    showFlash(text);
+    if (text) pushLog(text);
+  };
+  // The last deleted project, until `u` brings it back (it stays in the trash for a week).
+  const [trashed, setTrashed] = useState<{ path: string; dir: string; name: string } | null>(null);
+  const undelete = () => {
+    if (!trashed) return;
+    const r = restoreProject(trashed.path, trashed.dir);
+    setTrashed(null);
+    if (!r.ok) return pushLog(r.error, r.error);
+    pushLog(`Restored “${shortIdea(trashed.name)}”.`, `Restored “${shortIdea(trashed.name, 24)}”`);
+    reselect(trashed.dir);
+    setPhase("projectActions");
+  };
+  useEffect(() => { try { purgeTrash(); } catch { /* a locked trash folder never blocks the app */ } }, []);
   const [intakeQs, setIntakeQs] = useState<IntakeQuestion[]>([]);
   const [approvedEpics, setApprovedEpics] = useState<Epic[] | null>(null);
   const [council, setCouncil] = useState<{ loading: boolean; result: CouncilResult | null; error: string }>({ loading: false, result: null, error: "" });
@@ -314,7 +350,7 @@ export default function App(): React.ReactElement {
       case "rename": return setPhase("projectActions");
       case "addAsset": return setPhase(assetReturn);
       case "plan": return setPhase("idea");
-      case "confirmDelete": return setPhase("projectActions");
+      case "log": return setPhase(page);
       case "exportMenu": return setPhase("projectActions");
       case "deployMenu": return setPhase("projectActions");
       case "history": return setPhase("projectActions");
@@ -394,6 +430,9 @@ export default function App(): React.ReactElement {
       if (input === "H") return jump(() => navigate("home"));
       if (input === "U") return jump(() => setPhase("update"));
       if (input === "M") return jump(() => setPhase("models"));
+      if (input === "L") return jump(() => setPhase("log"));
+      // u brings back the project you just deleted (on a board, u undoes the board's last change).
+      if (input === "u" && trashed && phase !== "kanban") return jump(undelete);
     }
     if (sidebarFocused) {
       // The sidebar owns ↑↓/Enter; Esc hands focus back to the page.
@@ -704,7 +743,12 @@ export default function App(): React.ReactElement {
       reselect(newDir);
       setPhase("projectActions");
     } else if (i.value === "delete") {
-      setPhase("confirmDelete");
+      // No "are you sure": the folder goes to the trash, and u brings it back.
+      const path = deleteProject(selected.dir);
+      setTrashed({ path, dir: selected.dir, name: selected.idea });
+      pushLog(`Deleted “${shortIdea(selected.idea)}”. It stays in the trash for ${TRASH_DAYS} days: ${path}`, `Deleted “${shortIdea(selected.idea, 24)}” · u to undo`);
+      const list = reselect(null);
+      setPhase(list.length ? "projects" : "home");
     } else if (i.value === "asset") {
       setTargetWorkspace(selected.dir);
       setAssetPath("");
@@ -808,6 +852,8 @@ export default function App(): React.ReactElement {
       { group: "App", label: "Newer models", value: "go:models", keys: "M" },
       { group: "App", label: "Update Projectinator", value: "go:update", keys: "U" },
       ...(sidebarFits ? [{ group: "App", label: sidebarHidden ? "Show the sidebar" : "Hide the sidebar", value: "go:sidebar", keys: "\\" }] : []),
+      { group: "App", label: "Messages (what the app told you)", value: "go:log", keys: "L" },
+      ...(trashed ? [{ group: "App", label: `Undo delete of “${shortIdea(trashed.name)}”`, value: "go:undelete", keys: "u" }] : []),
       { group: "App", label: "Keys (help)", value: "go:help", keys: "?" },
       { group: "App", label: "Quit", value: "go:quit", keys: "q" },
     ];
@@ -833,6 +879,8 @@ export default function App(): React.ReactElement {
       case "models": return setPhase("models");
       case "update": return setPhase("update");
       case "help": return setHelpOpen(true);
+      case "log": return setPhase("log");
+      case "undelete": return undelete();
       case "quit": return setQuitOpen(true);
       case "sidebar": {
         const hidden = !sidebarHidden;
@@ -1440,10 +1488,15 @@ export default function App(): React.ReactElement {
             }}
             onBack={() => { setBoardTyping(false); setPhase("projectActions"); }}
             onTyping={setBoardTyping}
+            onLog={(text) => pushLog(text)}
           />
         </Box>
       </Box>
     );
+  }
+
+  if (phase === "log") {
+    return <MessageLog entries={log} maxRows={termRows - 4} />;
   }
 
   if (phase === "palette") {
@@ -1794,32 +1847,6 @@ export default function App(): React.ReactElement {
                 if (renameDraft.trim()) renameProject(selected.dir, renameDraft.trim());
                 reselect(selected.dir);
                 setPhase("projectActions");
-              }}
-            />
-          </Box>
-        </Panel>
-      </Box>
-    );
-  }
-
-  if (phase === "confirmDelete" && selected) {
-    return (
-      <Box flexDirection="column">
-        <Panel title="Delete this project?" borderColor={C.bad}>
-          <Text color={C.textMuted} wrap="truncate-end">{selected.idea}</Text>
-          <Text color={C.textSubtle}>This permanently removes its folder and files. Can't be undone.</Text>
-          <Box marginTop={1}>
-            <SelectInput
-              items={[
-                { label: "No, keep it", value: "no" },
-                { label: "Yes, delete", value: "yes" },
-              ]}
-              onSelect={(i) => {
-                if (i.value === "yes") {
-                  deleteProject(selected.dir);
-                  const list = reselect(null);
-                  setPhase(list.length ? "projects" : "home");
-                } else setPhase("projectActions");
               }}
             />
           </Box>
@@ -2620,6 +2647,7 @@ export default function App(): React.ReactElement {
       pagePhase={pagePhase}
       pageProject={PROJECT_PAGES[pagePhase] ? selected?.idea : undefined}
       notices={[
+        ...(toast ? [toast] : []),
         ...(release ? [`v${release.version} available: U`] : []),
         ...(upgrades.length === 1 ? [`${modelLabel(upgrades[0]!.to.id)} available: M`] : upgrades.length > 1 ? [`${upgrades.length} newer models: M`] : []),
       ]}

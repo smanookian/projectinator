@@ -1,7 +1,7 @@
 // Engine glue for the TUI — keeps all orchestration out of the React components.
 // The UI calls these; they reuse the same core the CLI does.
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -782,11 +782,36 @@ export function undoLastTask(dir: string): { ok: boolean; taskId?: string; error
   return { ok: true, taskId };
 }
 
-/** Permanently delete a project's folder. */
-export function deleteProject(dir: string): void {
+/** Deleted projects wait here this long, so a delete can be undone (and recovered by hand). */
+export const TRASH_DAYS = 7;
+const trashRoot = () => join(dataHome(), "trash");
+
+/** Delete a project: its folder moves to the trash (purged after TRASH_DAYS). Returns the
+ *  trash path, for restoreProject. */
+export function deleteProject(dir: string): string {
   // Safety: only ever delete inside our own tui workspace root.
   if (!dir.startsWith(tuiRoot())) throw new Error("refusing to delete outside the projects folder");
-  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(trashRoot(), { recursive: true });
+  const to = join(trashRoot(), `${Date.now()}-${basename(dir)}`);
+  renameSync(dir, to);
+  return to;
+}
+
+/** Undo a delete: move the folder back where it was. Fails if that name was taken since. */
+export function restoreProject(trashPath: string, dir: string): { ok: true } | { ok: false; error: string } {
+  if (!existsSync(trashPath)) return { ok: false, error: "It's no longer in the trash." };
+  if (existsSync(dir)) return { ok: false, error: `Can't restore: ${basename(dir)} exists again.` };
+  renameSync(trashPath, dir);
+  return { ok: true };
+}
+
+/** Remove trashed projects older than TRASH_DAYS (the folder name starts with its delete time). */
+export function purgeTrash(now = Date.now()): void {
+  if (!existsSync(trashRoot())) return;
+  for (const name of readdirSync(trashRoot())) {
+    const at = Number(name.split("-")[0]);
+    if (Number.isFinite(at) && now - at > TRASH_DAYS * 86_400_000) rmSync(join(trashRoot(), name), { recursive: true, force: true });
+  }
 }
 
 /** Summarize an existing project for the PM: original idea + files + their contents.

@@ -150,6 +150,7 @@ every feature the idea asked for. Each opens by double-clicking `index.html`; no
 | 🏃 **Sprints** | Each run is a sprint: planned/done/retries/cost/time per sprint, velocity, per-sprint burndown. |
 | 🔮 **Reports** | Forecast (time left, finish time, cost to come, each with an 80% range learned from the project, and the chance of crossing the cap), burn-up with a scope line, cost by epic, role and model with rework, quality (failed tests and reviews, bugs, fix rounds, escalations, which model's code was right first time) and cycle time (median and 85th percentile per task). |
 | ⌨️ **Command palette** | `Ctrl-K` or `:` searches everything you can do (go somewhere, open a project, any project action). `/` on a board filters the cards. |
+| ↩️ **Undo & messages** | No "are you sure?": deleting a card or a project happens at once, and `u` brings it back. A deleted project stays in the trash for 7 days. `L` shows every message the app gave you this session. |
 | 📑 **Status reports** | Export a status report to present or send: PDF, Word or PowerPoint, with your logo, the sections you pick and your own notes. |
 | 🪜 **Escalation ladder** | Fix rounds (tier-bumped) → Designer re-spec → PM splits the task. Each rung once; caps apply. |
 | 🎛 **Steer mid-build** | `p` pause/resume · `a` add work (PM plans it into the backlog) · `r` remove an unstarted task · `x` stop after running tasks. |

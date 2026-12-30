@@ -25,6 +25,8 @@ export const KEY_GROUPS: { title: string; keys: { keys: string; label: string }[
     { keys: "S", label: "settings" },
     { keys: "M", label: "newer models for your team" },
     { keys: "U", label: "update Projectinator" },
+    { keys: "L", label: "messages: everything the app told you" },
+    { keys: "u", label: "undo the project delete (on a board: undo its last change)" },
   ] },
   { title: "Lists and menus", keys: [
     { keys: "↑↓ / j k", label: "move" },
