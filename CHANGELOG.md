@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.34.1 — 2026-12-30
+
+### Fixed
+- **Model names in the sidebar:** newer models (like Claude Opus 5.5) showed as a cut-off
+  `anthropic/claude-…`. They now read "Claude Opus 5.5", and the sidebar leaves out the
+  "(OpenRouter)" ending so every name fits.
+
 ## 0.34.0 — 2026-12-30
 
 ### Added

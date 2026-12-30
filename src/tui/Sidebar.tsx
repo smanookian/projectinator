@@ -85,7 +85,7 @@ export function Sidebar({
         {effectiveRoster().map((r) => (
           <Box key={r.capability} paddingLeft={2}>
             <Box width={10} flexShrink={0}><Text color={C.textMuted} wrap="truncate-end">{r.capability === "plan" ? "PM" : ROLE_META[r.capability].label}</Text></Box>
-            <Box flexGrow={1} flexShrink={1}><Text color={C.textMuted} wrap="truncate-end">{modelLabel(r.model ?? "—")}</Text></Box>
+            <Box flexGrow={1} flexShrink={1}><Text color={C.textMuted} wrap="truncate-end">{r.model ? modelLabel(r.model, { short: true }) : "—"}</Text></Box>
             {r.model && upgradable.includes(r.model) ? <Box flexShrink={0} marginLeft={1}><Text color={C.accent} bold>↑</Text></Box> : null}
           </Box>
         ))}

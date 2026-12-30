@@ -230,7 +230,7 @@ export function priceUnconfirmed(id: string): boolean {
 
 /** Labels of the models in `registry` whose price is unconfirmed. */
 export function unconfirmedPrices(registry: RegistryEntry[]): string[] {
-  return [...new Set(registry.map((e) => e.byBackend.api.model).filter(priceUnconfirmed).map(modelLabel))];
+  return [...new Set(registry.map((e) => e.byBackend.api.model).filter(priceUnconfirmed).map((id) => modelLabel(id)))];
 }
 
 // ---- a project keeps the team it started with ----
@@ -273,13 +273,37 @@ export function allModels(): { id: string; provider: Provider; name: string }[] 
 }
 
 /** Friendly model name for display (e.g. "claude-opus-4-8" -> "Claude Opus 4.8"). Models without
- *  a row in models.ts take Pi's name ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5 (OpenRouter)"). */
-export function modelLabel(id: string): string {
+ *  a row in models.ts take Pi's name ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5 (OpenRouter)"),
+ *  and ids nobody knows (or before Pi's catalog has loaded) are tidied from the id itself.
+ *  `short` drops the "(OpenRouter)" / "(local)" suffix, for narrow columns like the sidebar. */
+export function modelLabel(id: string, opts: { short?: boolean } = {}): string {
+  const full = fullModelLabel(id);
+  return opts.short ? full.replace(/\s*\((OpenRouter|local)\)$/, "") : full;
+}
+
+function fullModelLabel(id: string): string {
   if (MODELS[id]) return MODELS[id].name;
   if (getLocalModels()?.models.includes(id)) return `${id} (local)`;
   const pi = findPiModel(id);
-  if (!pi) return id;
-  return pi.provider === "openrouter" ? `${pi.name.replace(/^[^:]+:\s*/, "")} (OpenRouter)` : pi.name;
+  if (pi) return pi.provider === "openrouter" ? `${pi.name.replace(/^[^:]+:\s*/, "")} (OpenRouter)` : pi.name;
+  return id.includes("/") ? `${prettyModelId(id)} (OpenRouter)` : prettyModelId(id);
+}
+
+/** "anthropic/claude-opus-5.5" → "Claude Opus 5.5", "claude-opus-4-8" → "Claude Opus 4.8",
+ *  "openai/gpt-5.6-sol" → "GPT-5.6 Sol", "meta-llama/llama-3.1-70b-instruct" → "Llama 3.1 70B Instruct". */
+export function prettyModelId(id: string): string {
+  const slug = id.slice(id.lastIndexOf("/") + 1).replace(/:.*$/, "");
+  if (!slug) return id;
+  const words: string[] = [];
+  for (const part of slug.split(/[-_]/).filter(Boolean)) {
+    const prev = words[words.length - 1];
+    if (/^\d+(\.\d+)*$/.test(part) && prev && /^\d+$/.test(prev)) { words[words.length - 1] = `${prev}.${part}`; continue; }
+    if (/^gpt$/i.test(part)) { words.push("GPT"); continue; }
+    if (/^\d+(\.\d+)*$/.test(part) && prev === "GPT") { words[words.length - 1] = `GPT-${part}`; continue; }
+    if (/^\d+[bkm]$/i.test(part)) { words.push(part.toUpperCase()); continue; }
+    words.push(part.charAt(0).toUpperCase() + part.slice(1));
+  }
+  return words.join(" ");
 }
 
 /** Reassign a role's model across ALL tiers of that capability (so the role uses one

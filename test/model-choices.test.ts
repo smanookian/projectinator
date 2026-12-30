@@ -98,7 +98,7 @@ describe("unconfirmed prices", () => {
     const reg = chooseRegistry(["anthropic"]).registry;
     expect(unconfirmedPrices(reg)).toEqual([]);
     const guessed = reg.map((e) => ({ ...e, byBackend: { web: e.byBackend.web, api: { provider: "openrouter" as const, model: "someone/unknown-model-9" } } }));
-    expect(unconfirmedPrices(guessed)).toEqual(["someone/unknown-model-9"]);
+    expect(unconfirmedPrices(guessed)).toEqual(["Unknown Model 9 (OpenRouter)"]);
     expect(unconfirmedPrices(reg.map((e) => ({ ...e, byBackend: { web: e.byBackend.web, api: { provider: "anthropic" as const, model: "claude-sonnet-5-5" } } })))).toEqual(["claude-sonnet-5-5"]);
   });
 });
