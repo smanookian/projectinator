@@ -302,6 +302,9 @@ export function EditBoard({
       wip={wip}
       epicSource={view}
       hints="e edit · a add · d delete · u undo"
+      empty={filter && view.length
+        ? "No card matches the filter. / changes it, Esc clears it."
+        : "No tasks yet. a adds a card here, or Overview → Add to backlog describes the work and the PM plans it."}
       prompt={line}
       navDisabled={prompt !== null}
     />

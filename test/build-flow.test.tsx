@@ -74,7 +74,9 @@ async function walk(toPlan: boolean) {
   const { default: App } = await import("../src/tui/App.js");
   const r = render(<App />);
   const frame = () => r.lastFrame() ?? "";
-  const highlighted = () => frame().split("\n").find((l) => /^[\s│]*→ /.test(l)) ?? "";
+  // A dialog's row can share its line with the page's pane border behind it (╰…╯), so allow
+  // border characters before the arrow.
+  const highlighted = () => frame().split("\n").find((l) => /^[\s│╭╰─]*→ /.test(l)) ?? "";
   const pick = async (label: string) => {
     await until(() => highlighted() !== "", frame);
     for (let i = 0; i < 40 && !highlighted().includes(label); i++) {

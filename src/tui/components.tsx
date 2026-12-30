@@ -46,6 +46,9 @@ export function useInputActive(): boolean {
  *  beside the sidebar: panels there drop their own border and become a heading. */
 export const Framed = createContext(false);
 
+/** The next step on a project page that has nothing to show until something is built. */
+export const BUILD_HINT = "Open the Board and press b to build the backlog.";
+
 type MenuLine =
   | { kind: "gap" }
   | { kind: "header"; text: string }

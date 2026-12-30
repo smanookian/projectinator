@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.38.0 — 2026-12-30
+
+### Added
+- Live cost in the status bar while building: what the build has spent of its cap, the share (warning-coloured from your alert %, red at the cap), and a sparkline of what each of the last 12 runs cost.
+- Empty states that say what to do next: an empty board ("a adds a card here, or Overview → Add to backlog"), a filter that matches nothing, Home and the sidebar with no projects yet (N for a new build), and the Reports, Sprints and Transcripts pages before anything has run (b on the Board builds the backlog).
+
 ## 0.37.1 — 2026-12-30
 
 ### Fixed

@@ -12,7 +12,7 @@ import { Spinner, StatusMessage } from "@inkjs/ui";
 import InkSpinner from "ink-spinner"; // a Text-based spinner, safe as an inline glyph inside <Text>
 import type { Provider } from "../types.js";
 import type { OrchestratorEvent } from "../orchestrator.js";
-import { C, BudgetBar, Panel, Chip, SelRow, Menu as SelectInput, GroupedMenu, useTermRows, useTermCols, TextField as TextInput, ROLE_META, type TaskView, type MenuGroup, type MenuItem } from "./components.js";
+import { C, BudgetBar, Panel, Chip, SelRow, Menu as SelectInput, GroupedMenu, useTermRows, useTermCols, TextField as TextInput, ROLE_META, BUILD_HINT, type TaskView, type MenuGroup, type MenuItem } from "./components.js";
 import { roleGlyph } from "./icons.js";
 import { type BoardTask } from "./Kanban.js";
 import { TaskBoard, DETAILS_ROWS } from "./TaskBoard.js";
@@ -159,6 +159,8 @@ export default function App(): React.ReactElement {
 
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [spent, setSpent] = useState(0);
+  // What each run of the current build cost, in order: the status bar's sparkline.
+  const [runCosts, setRunCosts] = useState<number[]>([]);
   const [gate, setGate] = useState<{ resolve: (d: "continue" | "stop") => void } | null>(null);
   // Mid-build steering: the running build's control handle + which steering prompt is open.
   const [control, setControl] = useState<BuildControl | null>(null);
@@ -615,6 +617,7 @@ export default function App(): React.ReactElement {
         setTasks((ts) => ts.map((t) => (t.id === e.task.id ? { ...t, status: "running", model: e.modelId, startedAt: Date.now() } : t)));
       } else if (e.type === "task_done") {
         setSpent(e.runningTotal);
+        setRunCosts((r) => [...r, e.outcome.cost]);
         setTasks((ts) =>
           ts.map((t) =>
             t.id === e.outcome.taskId
@@ -629,6 +632,7 @@ export default function App(): React.ReactElement {
         );
       } else if (e.type === "task_failed") {
         setSpent(e.runningTotal);
+        setRunCosts((r) => [...r, e.outcome.cost]);
         setTasks((ts) => ts.map((t) => (t.id === e.outcome.taskId ? { ...t, status: "failed", cost: (t.cost ?? 0) + e.outcome.cost } : t)));
       } else if (e.type === "task_skipped") {
         setTasks((ts) => ts.map((t) => (t.id === e.taskId ? { ...t, status: "skipped" } : t)));
@@ -658,6 +662,7 @@ export default function App(): React.ReactElement {
         : undefined;
     liveFeeds.current = new Map();
     setLiveSel(undefined);
+    setRunCosts([]);
     const handle = startBuild(idea, plan, {
       onLive,
       concurrency: prefs.concurrency,
@@ -867,7 +872,9 @@ export default function App(): React.ReactElement {
       ...navProjects.slice(0, projectRows).map((p) => ({
         label: p.idea, value: `project:${p.dir}`, right: `$${p.totalCost.toFixed(2)}`, current: selected?.dir === p.dir,
       })),
-      { label: "All projects", value: "open", right: String(navProjects.length), current: pagePhase === "projects" },
+      navProjects.length
+        ? { label: "All projects", value: "open", right: String(navProjects.length), current: pagePhase === "projects" }
+        : { label: "None yet: N new build", value: "new" },
     ] },
     ...(selected ? [{ title: "This project", items: [
       { label: "Overview", value: "page:overview", current: pagePhase === "projectActions" },
@@ -1051,6 +1058,9 @@ export default function App(): React.ReactElement {
     return (
       <Box flexDirection="column">
         <Panel title="What would you like to do?">
+          {projs.length ? null : (
+            <Text color={C.textMuted} wrap="truncate-end">No projects yet: New build turns an idea into a planned board you review before it builds.</Text>
+          )}
           <SelectInput
             items={items}
             onSelect={homeAction}
@@ -1442,7 +1452,7 @@ export default function App(): React.ReactElement {
         <Box flexShrink={0}>
         <Panel title={`Sprints — ${selected.idea}`}>
         {!summary || sprints.length === 0 ? (
-          <Text color={C.textMuted}>No sprints yet — run the build.</Text>
+          <Text color={C.textMuted}>{`No sprints yet: each build is a sprint. ${BUILD_HINT}`}</Text>
         ) : (
           <Box flexDirection="column">
             <Text color={C.dim}>{"     planned  done  retries    cost   time"}</Text>
@@ -1785,7 +1795,7 @@ export default function App(): React.ReactElement {
                 }}
               />
             ) : (
-              <Text color={C.textMuted}>Nothing has run yet.</Text>
+              <Text color={C.textMuted}>{`Nothing has run yet: every run of a role shows up here. ${BUILD_HINT}`}</Text>
             )}
           </Box>
         </Panel>
@@ -2741,6 +2751,7 @@ export default function App(): React.ReactElement {
       sidebar={showSidebar ? <Sidebar groups={navGroups} focused={sidebarFocused} onSelect={navigate} upgradable={upgrades.map((u) => u.from)} /> : undefined}
       sidebarFocused={sidebarFocused}
       sidebarHidden={sidebarFits && sidebarHidden}
+      live={phase === "building" ? { spent, cap: projectCap ?? getPrefs().budgetCapUSD, runs: runCosts } : undefined}
       dialog={quitOpen ? <Quit building={phase === "building"} /> : helpOpen ? <Help /> : isDialog ? renderScreen(phase, termRows - 6, dialogCols) : undefined}
     >
       {/* Beside the sidebar the page sits in a pane: 3 rows of border + title bar, and the

@@ -4,7 +4,7 @@
 
 import React from "react";
 import { Box, Text } from "ink";
-import { C, ROLE_META } from "./components.js";
+import { C, ROLE_META, BUILD_HINT } from "./components.js";
 import { modelLabel, type ProjectReports } from "./engine.js";
 import { MIN_SAMPLES, type Range } from "../forecast.js";
 import type { Capability } from "../types.js";
@@ -134,7 +134,7 @@ function BurnupChart({ b, width, height }: { b: Burnup; width: number; height: n
 function BurnupTab({ r, width, rows }: { r: ProjectReports; width: number; rows: number }): React.ReactElement {
   const b = r.burnup;
   const last = b.points.at(-1)!;
-  if (b.points.length < 2) return <Text color={C.textMuted}>Nothing has run yet: the burn-up starts with the first task.</Text>;
+  if (b.points.length < 2) return <Text color={C.textMuted}>{`Nothing has run yet: the burn-up starts with the first task. ${BUILD_HINT}`}</Text>;
   return (
     <Box flexDirection="column">
       <Text color={C.text}>
@@ -178,7 +178,7 @@ function Slices({ title, slices, label, total, max, width }: { title: string; sl
 
 function CostTab({ r, width, rows }: { r: ProjectReports; width: number; rows: number }): React.ReactElement {
   const b = r.breakdown;
-  if (b.total <= 0) return <Text color={C.textMuted}>Nothing spent yet.</Text>;
+  if (b.total <= 0) return <Text color={C.textMuted}>{`Nothing spent yet. ${BUILD_HINT}`}</Text>;
   const max = Math.max(2, Math.floor((rows - 6) / 3) - 2);
   return (
     <Box flexDirection="column">
@@ -207,7 +207,7 @@ function Row({ cells, widths, head, color, tail }: { cells: string[]; widths: nu
 
 function QualityTab({ r, width, rows }: { r: ProjectReports; width: number; rows: number }): React.ReactElement {
   const q = r.quality;
-  if (q.totalCost <= 0 && !q.byModel.length) return <Text color={C.textMuted}>Nothing has run yet: quality shows once tasks are built, tested and reviewed.</Text>;
+  if (q.totalCost <= 0 && !q.byModel.length) return <Text color={C.textMuted}>{`Nothing has run yet: quality shows once tasks are built, tested and reviewed. ${BUILD_HINT}`}</Text>;
   const bugs = q.bugs.high + q.bugs.medium + q.bugs.low;
   const judged = (label: string, j: { runs: number; failed: number }) => (
     <Text>
@@ -314,7 +314,7 @@ function CycleTab({ r, width, rows }: { r: ProjectReports; width: number; rows: 
   if (!c.tasks.length) {
     return (
       <Text color={C.textMuted}>
-        {c.untimed ? `No timed task yet: the ${c.untimed} finished task${c.untimed === 1 ? "" : "s"} ran before Projectinator timed tasks (0.31).` : "No task has finished yet."}
+        {c.untimed ? `No timed task yet: the ${c.untimed} finished task${c.untimed === 1 ? "" : "s"} ran before Projectinator timed tasks (0.31).` : `No task has finished yet. ${BUILD_HINT}`}
       </Text>
     );
   }
@@ -455,7 +455,7 @@ function FlowChart({ f, width, height }: { f: Flow; width: number; height: numbe
 
 export function FlowTab({ r, width, rows }: { r: ProjectReports; width: number; rows: number }): React.ReactElement {
   const f = r.flow;
-  if (!f.insight) return <Text color={C.textMuted}>Nothing has run yet: the flow shows how tasks move through the columns once a build starts.</Text>;
+  if (!f.insight) return <Text color={C.textMuted}>{`Nothing has run yet: the flow shows how tasks move through the columns once a build starts. ${BUILD_HINT}`}</Text>;
   const last = f.points.at(-1)!;
   return (
     <Box flexDirection="column">

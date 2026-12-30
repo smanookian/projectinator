@@ -108,7 +108,8 @@ Type an idea → it plans → you approve → it builds, tests, and hands you wo
   (the tester builds it and tests `dist/`), or a **Node server** (started on a free port and tested live).
 - **The cockpit.** A polished terminal UI: editable board, Kanban, standup, per-task cost,
   live budget bar, desktop notification and optional webhook when done.
-- **Honest cost.** Live spend tracking, per-project budget cap + an alert before the cap,
+- **Honest cost.** Live spend tracking (while a build runs, the status bar shows its spend, the
+  share of the cap and a sparkline of what each run cost), per-project budget cap + an alert before the cap,
   **per-task timeout and cost ceiling**, and predicted-vs-actual reporting that sharpens
   itself over real runs.
 

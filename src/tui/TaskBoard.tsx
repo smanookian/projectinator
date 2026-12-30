@@ -43,6 +43,7 @@ export function TaskDetails({
   hints,
   prompt,
   epicColor,
+  empty,
 }: {
   task: BoardTask | undefined;
   doneIds: Set<string>;
@@ -52,6 +53,8 @@ export function TaskDetails({
   hints?: string;
   /** An edit field, confirmation or warning, on the last row. */
   prompt?: React.ReactNode;
+  /** What to do next when there is no task to show. */
+  empty?: string;
 }): React.ReactElement {
   const field = (label: string, value: React.ReactNode) => (
     <Box flexShrink={0}>
@@ -74,6 +77,7 @@ export function TaskDetails({
         <Box flexShrink={1}><Text bold color={C.text} wrap="truncate-end">{t ? `${t.id} · ${t.title}` : "No tasks"}</Text></Box>
         {hints ? <Box flexShrink={0} marginLeft={2}><Text color={C.textMuted}>{hints}</Text></Box> : null}
       </Box>
+      {!t && empty ? <Box paddingX={1} flexShrink={0}><Text color={C.textMuted} wrap="wrap">{empty}</Text></Box> : null}
       {t ? (
         <Box paddingX={1} flexShrink={0}>
           <Box flexDirection="column" flexBasis="50%" flexGrow={1} marginRight={2}>
@@ -121,6 +125,7 @@ export function TaskBoard({
   labels,
   wip,
   epicSource,
+  empty,
 }: {
   tasks: BoardTask[];
   selectedId: string | undefined;
@@ -134,6 +139,8 @@ export function TaskBoard({
   wip?: Partial<Record<Col, number>>;
   /** The whole board when `tasks` is filtered (keeps epic colours put). */
   epicSource?: { epic?: string }[];
+  /** What to do next when there are no cards, shown in the details pane. */
+  empty?: string;
 }): React.ReactElement {
   const active = useInputActive();
   const current = tasks.find((t) => t.id === selectedId);
@@ -155,7 +162,7 @@ export function TaskBoard({
     // would take its content width (long titles) and run past the pane.
     <Box flexDirection="column" flexGrow={1}>
       <Kanban tasks={tasks} maxPerCol={maxPerCol} selectedId={current?.id ?? ""} labels={labels} wip={wip} epicSource={epicSource} />
-      {showDetails ? <TaskDetails task={current} doneIds={doneIds} hints={hints} prompt={prompt} epicColor={colors.size > 1 ? colors.get(current?.epic || "General") : undefined} /> : null}
+      {showDetails ? <TaskDetails task={current} doneIds={doneIds} hints={hints} prompt={prompt} empty={empty} epicColor={colors.size > 1 ? colors.get(current?.epic || "General") : undefined} /> : null}
     </Box>
   );
 }

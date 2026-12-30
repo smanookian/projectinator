@@ -7,6 +7,7 @@ import { Box, Text } from "ink";
 import { C, useTermRows, useTermCols, InputActive, Framed } from "./components.js";
 import { sessionCost } from "../session-cost.js";
 import { getPrefs } from "./config.js";
+import { sparkline } from "./sparkline.js";
 
 function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -98,22 +99,29 @@ const PHASE_LABEL: Record<string, string> = {
 /** Bottom status bar: app · project · screen and the session cost on the left, then any notices
  *  in the accent ("v0.29.0 available: U"), the current screen's keys on the right. One filled
  *  row, full width. `sidebar` switches the keys to the sidebar's while it has focus, or adds the
- *  `tab` hint when it can take focus. */
+ *  `tab` hint when it can take focus. While a build runs, `live` swaps the session cost for the
+ *  build's: spent of its cap, the share, and a sparkline of what each run cost. */
 export function StatusBar({
   projectName,
   phase,
   sidebar,
   notices = [],
+  live,
 }: {
   projectName?: string;
   phase?: string;
   sidebar?: "focused" | "available" | "hidden";
   notices?: string[];
+  live?: LiveCost;
 }): React.ReactElement {
   const cols = useTermCols();
-  const spent = sessionCost();
-  const cap = getPrefs().budgetCapUSD;
-  const overHalf = spent >= cap / 2;
+  const prefs = getPrefs();
+  const spent = live ? live.spent : sessionCost();
+  const cap = live ? live.cap : prefs.budgetCapUSD;
+  const share = cap > 0 ? spent / cap : 0;
+  const costColor = live
+    ? share >= 1 ? C.bad : share >= prefs.budgetAlertPct / 100 ? C.warn : C.text
+    : share >= 0.5 ? C.warn : C.text;
   const label = phase ? PHASE_LABEL[phase] ?? phase : undefined;
   // The screen's own keys come first and the generic ones last, so a narrow bar (or one with
   // notices) cuts "? help · q quit" rather than the keys you need here.
@@ -128,8 +136,10 @@ export function StatusBar({
         {projectName ? <Text color={C.text}>{` · ${truncate(projectName, Math.max(12, Math.floor(cols * 0.25)))}`}</Text> : null}
         {label ? <Text color={C.textMuted}>{` · ${label}`}</Text> : null}
         <Text color={C.textMuted}> · </Text>
-        <Text color={overHalf ? C.warn : C.text}>{`$${spent.toFixed(2)}`}</Text>
+        <Text color={costColor}>{`$${spent.toFixed(2)}`}</Text>
         <Text color={C.textMuted}>{` of $${cap}`}</Text>
+        {live ? <Text color={costColor}>{` · ${Math.round(share * 100)}%`}</Text> : null}
+        {live?.runs.length ? <Text color={C.accent}>{` ${sparkline(live.runs, SPARK_WIDTH)}`}</Text> : null}
       </Box>
       {notices.length ? (
         <Box flexShrink={0} marginLeft={2}>
@@ -142,6 +152,16 @@ export function StatusBar({
     </Box>
   );
 }
+
+/** The running build's spend for the status bar. `runs` is what each finished run cost, in order. */
+export interface LiveCost {
+  spent: number;
+  cap: number;
+  runs: number[];
+}
+
+/** Runs shown in the status bar sparkline: the latest ones. */
+const SPARK_WIDTH = 12;
 
 /** A floating dialog over everything, like Musinator's Settings: accent rounded border on the
  *  dialog fill, a soft drop shadow one row down and two columns right, centred on the screen. */
@@ -178,6 +198,7 @@ export function AppFrame({
   sidebarHidden,
   dialog,
   notices,
+  live,
 }: {
   children: React.ReactNode;
   projectName?: string;
@@ -195,6 +216,8 @@ export function AppFrame({
   dialog?: React.ReactNode;
   /** Short "something newer is out" lines for the status bar. */
   notices?: string[];
+  /** Set while a build runs: the status bar shows its spend instead of the session's. */
+  live?: LiveCost;
 }): React.ReactElement {
   const rows = useTermRows();
   const pageActive = !dialog && !sidebarFocused;
@@ -231,6 +254,7 @@ export function AppFrame({
         phase={phase}
         sidebar={dialog ? undefined : sidebarHidden ? "hidden" : !sidebar ? undefined : sidebarFocused ? "focused" : "available"}
         notices={notices}
+        live={live}
       />
       {dialog ? <Dialog>{dialog}</Dialog> : null}
     </Box>
