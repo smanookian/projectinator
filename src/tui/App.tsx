@@ -28,6 +28,7 @@ import { openRouterCacheAge, refreshOpenRouterModels } from "../openrouter.js";
 import type { ModelUpgrade } from "../model-updates.js";
 import { PlanBoard } from "./PlanBoard.js";
 import { Team, Standup, ListView } from "./panels.js";
+import { StandupView, standupLine } from "./StandupView.js";
 import { AppFrame } from "./Frame.js";
 import { Sidebar, SIDEBAR_WIDTH, type NavGroup } from "./Sidebar.js";
 import { Settings } from "./Settings.js";
@@ -73,6 +74,10 @@ import {
   projectRetro,
   projectSprints,
   projectReports,
+  projectStandup,
+  quickStandup,
+  lastSeen,
+  markSeen,
   getRetroNarrative,
   availableUpgrades,
   autoUpgrade,
@@ -107,7 +112,7 @@ const verdictLabel = (v: Verdict, capability: Capability): "PASS" | "PASS*" | "F
   !v.passed ? "FAIL" : v.runtimeChecked || capability !== "test" ? "PASS" : "PASS*";
 
 type Phase =
-  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "exportReport" | "palette" | "log" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
+  | "setup" | "home" | "settings" | "projects" | "projectActions" | "addAsset" | "rename" | "filterEpic" | "kanban" | "templates" | "exportMenu" | "deployMenu" | "deploying" | "preview" | "bakeoff" | "history" | "diff" | "transcripts" | "transcript" | "retro" | "burndown" | "reports" | "standup" | "exportReport" | "palette" | "log" | "saveTemplate" | "importTemplate" | "myTemplates" | "tplActions" | "importProject" | "publish" | "find" | "models" | "update" | "updateAsk"
   | "idea" | "change" | "stack" | "assessing" | "intake" | "planMode" | "council" | "approveEpics" | "planning" | "plan" | "board" | "building" | "done" | "error" | "setCap";
 
 /** Wizard steps, small prompts and Settings float as a dialog over the last page. */
@@ -124,13 +129,13 @@ const shortIdea = (s: string, max = 40) => (s.length > max ? `${s.slice(0, max -
 /** Pages the sidebar can take focus on and navigate away from — not mid-build, not while a
  *  board editor or other text field owns the keyboard. */
 const NAV_PHASES: Partial<Record<Phase, true>> = {
-  setup: true, home: true, projects: true, projectActions: true, kanban: true, burndown: true, reports: true, retro: true,
+  setup: true, home: true, projects: true, projectActions: true, kanban: true, burndown: true, reports: true, standup: true, retro: true,
   history: true, diff: true, transcripts: true, transcript: true, preview: true, templates: true, myTemplates: true,
 };
 
 /** Pages that belong to the open project — the main pane's title names it. */
 const PROJECT_PAGES: Partial<Record<Phase, true>> = {
-  projectActions: true, kanban: true, burndown: true, reports: true, retro: true, history: true,
+  projectActions: true, kanban: true, burndown: true, reports: true, standup: true, retro: true, history: true,
   diff: true, transcripts: true, transcript: true, preview: true,
 };
 
@@ -156,6 +161,8 @@ export default function App(): React.ReactElement {
   const [paused, setPaused] = useState(false);
   const [sprintIx, setSprintIx] = useState<number | null>(null); // burndown screen: which sprint (null = latest)
   const [reportTab, setReportTab] = useState<ReportTab>(0);
+  // When you last looked at the open project, before this visit: the standup counts from there.
+  const [seenSince, setSeenSince] = useState(0);
   // Tasks injected mid-build. Kept apart from `plan`: the build effect re-runs when `plan`
   // changes, which would restart the build. Merged in for the board and the add-prompt.
   const [extraTasks, setExtraTasks] = useState<Task[]>([]);
@@ -290,6 +297,15 @@ export default function App(): React.ReactElement {
   const pagePhase = isDialog ? page : phase;
   // The forecast replays the backlog a thousand times: compute once per project state, not per frame.
   const reports = useMemo(() => (pagePhase === "reports" && selected ? projectReports(selected.dir) : null), [pagePhase, selected]);
+  const standup = useMemo(() => (pagePhase === "standup" && selected ? projectStandup(selected.dir, seenSince) : null), [pagePhase, selected, seenSince]);
+  const overviewNews = useMemo(() => (selected ? standupLine(quickStandup(selected.state, seenSince), Date.now()) : null), [selected, seenSince]);
+  // Opening a project: remember when you last looked (for the standup), then mark it seen now.
+  const selectedDir = selected?.dir;
+  useEffect(() => {
+    if (!selectedDir) return;
+    setSeenSince(lastSeen(selectedDir) ?? 0);
+    try { markSeen(selectedDir, Date.now()); } catch { /* an unwritable data folder only loses "since you last looked" */ }
+  }, [selectedDir]);
   const sidebarFits = termCols >= SIDEBAR_MIN_COLS;
   const showSidebar = sidebarFits && !sidebarHidden;
   const sidebarFocused = sidebarFocus && showSidebar && !!NAV_PHASES[phase];
@@ -360,6 +376,7 @@ export default function App(): React.ReactElement {
       case "retro": return setPhase("projectActions");
       case "burndown": return setPhase("projectActions");
       case "reports": return setPhase("projectActions");
+      case "standup": return setPhase("projectActions");
       case "find": return setPhase(page);
       case "palette": return setPhase(page);
       case "models": return setPhase(page);
@@ -450,7 +467,7 @@ export default function App(): React.ReactElement {
       const n = REPORT_TABS.length;
       if (key.leftArrow || input === "h") return setReportTab((t) => ((t + n - 1) % n) as ReportTab);
       if (key.rightArrow || input === "l") return setReportTab((t) => ((t + 1) % n) as ReportTab);
-      if (/^[1-5]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
+      if (/^[1-6]$/.test(input)) return setReportTab((Number(input) - 1) as ReportTab);
       if (input === "e" && reports) return setPhase("exportReport");
     }
     if (phase === "burndown" && selected && (key.leftArrow || key.rightArrow || input === "h" || input === "l")) {
@@ -709,6 +726,8 @@ export default function App(): React.ReactElement {
     else if (i.value === "retro") { setFlash(""); setNarr({ loading: false, text: getRetroNarrative(selected.dir) ?? "", error: "" }); setPhase("retro"); }
     else if (i.value === "burndown") { setFlash(""); setPhase("burndown"); }
     else if (i.value === "reports") { setFlash(""); setPhase("reports"); }
+    else if (i.value === "critical") { setFlash(""); setReportTab(5); setPhase("reports"); }
+    else if (i.value === "standup") { setFlash(""); setPhase("standup"); }
     else if (i.value === "exportReport") { setFlash(""); setPhase("exportReport"); }
     else if (i.value === "scripts") {
       setAllowInstallScripts(selected.dir, !selected.state.allowInstallScripts);
@@ -826,6 +845,7 @@ export default function App(): React.ReactElement {
     ] },
     ...(selected ? [{ title: "This project", items: [
       { label: "Overview", value: "page:overview", current: pagePhase === "projectActions" },
+      { label: "Standup", value: "page:standup", current: pagePhase === "standup" },
       { label: "Board", value: "page:kanban", current: pagePhase === "kanban" },
       { label: "Sprints", value: "page:burndown", current: pagePhase === "burndown" },
       { label: "Reports", value: "page:reports", current: pagePhase === "reports" },
@@ -911,7 +931,9 @@ export default function App(): React.ReactElement {
         { label: "Preview in browser (live server, auto-reload)", value: "preview" },
       ] },
       { title: "Reports", items: [
+        { label: "Standup (since you last looked: done, blockers, what's next)", value: "standup" },
         { label: "Forecast, burn-up & cost (when it's done, scope, where the money went)", value: "reports" },
+        { label: "Critical path (which task holds up the finish)", value: "critical" },
         { label: "Export a status report (PDF, Word, PowerPoint)", value: "exportReport" },
         { label: "Retro (build summary)", value: "retro" },
         { label: "Sprints & burndown (velocity, progress, spend)", value: "burndown" },
@@ -1193,6 +1215,7 @@ export default function App(): React.ReactElement {
         </Box>
         {flash ? <Box marginTop={1}><StatusMessage variant="success">{flash}</StatusMessage></Box> : null}
         <Box marginTop={1}><Standup tasks={allBoard} spent={selected.totalCost} /></Box>
+        {overviewNews ? <Text color={C.textMuted} wrap="truncate-end">{overviewNews}<Text color={C.dim}>  · Standup has the details</Text></Text> : null}
         {/* The roster panel is ~10 rows. On a short terminal it pushed the total past the
             viewport, and the clipped frame made Yoga overlap rows — so it only renders when
             there is room for it AND a usable menu. */}
@@ -1200,7 +1223,7 @@ export default function App(): React.ReactElement {
         <Box marginTop={1}>
           <GroupedMenu
             groups={menuGroups}
-            maxRows={Math.max(6, termRows - (termRows >= 32 && !showSidebar ? 21 : 11))}
+            maxRows={Math.max(6, termRows - (termRows >= 32 && !showSidebar ? 21 : 11) - (overviewNews ? 1 : 0))}
             onSelect={projectAction}
           />
         </Box>
@@ -1511,6 +1534,14 @@ export default function App(): React.ReactElement {
     return (
       <Panel title={`Reports — ${selected.idea}`}>
         {reports ? <Reports reports={reports} tab={reportTab} width={termCols - 4} rows={termRows - 4} /> : <Text color={C.textMuted}>No build data yet.</Text>}
+      </Panel>
+    );
+  }
+
+  if (phase === "standup" && selected) {
+    return (
+      <Panel title={`Standup — ${selected.idea}`}>
+        {standup ? <StandupView s={standup.standup} rows={termRows - 4} /> : <Text color={C.textMuted}>No build data yet.</Text>}
       </Panel>
     );
   }

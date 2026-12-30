@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.35.0 — 2026-12-30
+
+### Added
+- **Standup** (a page under "This project", also in the project menu and the palette): what
+  happened since you last looked, what's blocking the build, what can start next and what each
+  role did. The Overview shows a one-line "Since you last looked" summary when something ran.
+- **Critical path** (Reports, tab 6): the dependency chain that sets the finish, the task that
+  holds it up, and how long every other task can slip without moving the finish.
+
 ## 0.34.1 — 2026-12-30
 
 ### Fixed

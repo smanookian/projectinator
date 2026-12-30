@@ -28,6 +28,8 @@ import { computeForecast, type Forecast, type ForecastSample, type ForecastTask 
 import { computeBurnup, type Burnup } from "../burnup.js";
 import { computeBreakdown, type CostBreakdown } from "../breakdown.js";
 import { computeCycleTime, computeQuality, type CycleTime, type Quality } from "../quality.js";
+import { computeCriticalPath, type CriticalPath } from "../critical-path.js";
+import { computeStandup, type Standup } from "../standup.js";
 import { expectedDurationMs } from "../calibration.js";
 import type { Candidate } from "../bakeoff.js";
 import { narrateRetro } from "../narrate.js";
@@ -689,6 +691,9 @@ export interface ProjectReports {
   breakdown: CostBreakdown;
   quality: Quality;
   cycleTime: CycleTime;
+  critical: CriticalPath;
+  /** Task id → title and role, for the pages that list tasks by id. */
+  tasks: Record<string, { title: string; capability: Capability }>;
   budgetCap: number;
   spent: number;
 }
@@ -739,9 +744,43 @@ export function projectReports(dir: string): ProjectReports | null {
     breakdown: computeBreakdown(state),
     quality: computeQuality(state),
     cycleTime: computeCycleTime(state),
+    critical: computeCriticalPath(remaining.map((t) => ({ id: t.id, dependsOn: t.dependsOn, ms: t.estMs }))),
+    tasks: Object.fromEntries(state.tasks.map((t) => [t.id, { title: t.title, capability: t.capability }])),
     budgetCap,
     spent,
   };
+}
+
+/** The standup digest for a project since `since` (0 = everything), with the forecast's budget
+ *  risk and the critical path folded in. Null without a build state. */
+export function projectStandup(dir: string, since: number): { standup: Standup; reports: ProjectReports } | null {
+  const state = loadState(join(dir, "build-state.json"));
+  const reports = state ? projectReports(dir) : null;
+  if (!state || !reports) return null;
+  return {
+    reports,
+    standup: computeStandup({ state, since, budgetCap: reports.budgetCap, overCap: reports.forecast.overCap, critical: reports.critical.path }),
+  };
+}
+
+/** The quick "since you last looked" digest for the Overview: no forecast, so it's cheap. */
+export function quickStandup(state: BuildState, since: number): Standup {
+  return computeStandup({ state, since, budgetCap: state.budgetCapUSD ?? getPrefs().budgetCapUSD });
+}
+
+// When you last looked at each project (epoch ms), for the standup's "since you last looked".
+const seenPath = () => join(dataHome(), "seen.json");
+function readSeen(): Record<string, number> {
+  try { return JSON.parse(readFileSync(seenPath(), "utf-8")) as Record<string, number>; } catch { return {}; }
+}
+export function lastSeen(dir: string): number | undefined {
+  return readSeen()[dir];
+}
+export function markSeen(dir: string, at: number): void {
+  const seen = readSeen();
+  seen[dir] = at;
+  mkdirSync(dataHome(), { recursive: true });
+  writeFileSync(seenPath(), JSON.stringify(seen, null, 2) + "\n");
 }
 
 /** Cached AI retro narrative for a project (null if never generated). */

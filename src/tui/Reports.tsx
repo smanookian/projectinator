@@ -1,5 +1,5 @@
-// Reports — a project's forecast, burn-up, cost breakdown, quality and cycle time, one tab each
-// (←/→ or 1-5).
+// Reports — a project's forecast, burn-up, cost breakdown, quality, cycle time and critical path,
+// one tab each (←/→ or 1-6).
 // Presentational: the numbers come from engine.projectReports, the tab from App.
 
 import React from "react";
@@ -13,8 +13,8 @@ import type { CostSlice } from "../breakdown.js";
 import { reworkWhy, type CycleTime } from "../quality.js";
 import { money, pct, duration } from "../report/format.js";
 
-export const REPORT_TABS = ["Forecast", "Burn-up", "Cost", "Quality", "Cycle time"] as const;
-export type ReportTab = 0 | 1 | 2 | 3 | 4;
+export const REPORT_TABS = ["Forecast", "Burn-up", "Cost", "Quality", "Cycle time", "Critical path"] as const;
+export type ReportTab = 0 | 1 | 2 | 3 | 4 | 5;
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -355,13 +355,64 @@ function CycleTab({ r, width, rows }: { r: ProjectReports; width: number; rows: 
   );
 }
 
+/** Which task holds up the finish: the longest dependency chain through the work left, and every
+ *  remaining task by step with how long it can slip. */
+export function CriticalTab({ r, rows }: { r: ProjectReports; rows: number }): React.ReactElement {
+  const cp = r.critical;
+  if (!cp.path.length) return <Text color={C.textMuted}>Everything planned is done: no task is holding up the finish.</Text>;
+  const len = (ms: number) => (cp.timed ? duration(ms) : `${ms} step${ms === 1 ? "" : "s"}`);
+  const title = (id: string) => r.tasks[id]?.title ?? "";
+  // The task to watch: the chain's first task, the one everything on the chain waits for.
+  const head = cp.path[0]!;
+  const headNode = cp.nodes[head]!;
+  const f = r.forecast;
+  const listRows = Math.max(3, rows - 11);
+  const lines: { id: string; level: number }[] = cp.levels.flatMap((ids, level) => ids.map((id) => ({ id, level })));
+  return (
+    <Box flexDirection="column">
+      <Text wrap="truncate-end">
+        <Text color={C.dim}>Holds up the finish  </Text>
+        <Text color={C.accent} bold>{`${head} ${title(head)}`}</Text>
+        <Text color={C.textMuted}>{`   ${ROLE_META[r.tasks[head]?.capability ?? "code"].label}${headNode.blocks ? ` · ${headNode.blocks} task${headNode.blocks === 1 ? " waits" : "s wait"} on it` : ""}`}</Text>
+      </Text>
+      <Text wrap="truncate-end">
+        <Text color={C.dim}>Critical path  </Text>
+        <Text color={C.text} bold>{len(cp.length)}</Text>
+        <Text color={C.text}>{`   ${cp.path.join(" → ")}`}</Text>
+      </Text>
+      <Text color={C.textMuted} wrap="wrap">
+        {`The build can't finish sooner than this chain, however many tasks run at once: a task on it that runs long moves the finish.${f.ms && cp.timed ? ` With the tasks you run at once, the forecast says ${duration(f.ms.mid)}.` : ""}${cp.timed ? "" : " No task here has been timed yet, so every task counts as one step."}`}
+      </Text>
+      <Box marginTop={1} flexDirection="column">
+        <Text bold color={C.text} wrap="truncate-end">Dependency graph <Text color={C.textMuted} bold={false}>  ★ on the critical path · +time = can slip that long</Text></Text>
+        {lines.slice(0, listRows).map(({ id, level }, i) => {
+          const n = cp.nodes[id]!;
+          const first = i === 0 || lines[i - 1]!.level !== level;
+          return (
+            <Text key={id} wrap="truncate-end">
+              <Text color={C.dim}>{(first ? (level === 0 ? "Can start" : `Step ${level + 1}`) : "").padEnd(11)}</Text>
+              <Text color={n.critical ? C.accent : C.textMuted}>{n.critical ? "★ " : "  "}</Text>
+              <Text color={n.critical ? C.text : C.textMuted} bold={n.critical}>{`${id} ${title(id)}`.slice(0, 44).padEnd(45)}</Text>
+              <Text color={C.textMuted}>{len(n.ms).padStart(8)}</Text>
+              <Text color={n.critical ? C.accent : C.good}>{(n.critical ? "" : `+${len(n.slack)}`).padStart(10)}</Text>
+            </Text>
+          );
+        })}
+        {lines.length > listRows ? <Text color={C.textMuted}>{`${lines.length - listRows} more`}</Text> : null}
+        {cp.cyclic.length ? <Text color={C.warn}>{`Left out, their dependencies loop: ${cp.cyclic.join(", ")}`}</Text> : null}
+      </Box>
+    </Box>
+  );
+}
+
 export function Reports({ reports, tab, width, rows, now = Date.now() }: { reports: ProjectReports; tab: ReportTab; width: number; rows: number; now?: number }): React.ReactElement {
   const body =
     tab === 0 ? <ForecastTab r={reports} now={now} />
     : tab === 1 ? <BurnupTab r={reports} width={width} rows={rows} />
     : tab === 2 ? <CostTab r={reports} width={width} rows={rows} />
     : tab === 3 ? <QualityTab r={reports} width={width} rows={rows} />
-    : <CycleTab r={reports} width={width} rows={rows} />;
+    : tab === 4 ? <CycleTab r={reports} width={width} rows={rows} />
+    : <CriticalTab r={reports} rows={rows} />;
   return (
     <Box flexDirection="column">
       <Tabs tab={tab} />
