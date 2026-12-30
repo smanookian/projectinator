@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.37.1 — 2026-12-30
+
+### Fixed
+- Updating right after a new version came out could fail with "No matching version found" (ETARGET), because npm still had an old list of versions saved. Updates now always fetch a fresh list.
+
 ## 0.37.0 — 2026-12-30
 
 ### Added

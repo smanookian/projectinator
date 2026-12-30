@@ -183,7 +183,7 @@ async function update(argv: Argv): Promise<number> {
   if (checkOnly) { console.log(`\n  Run \`projectinator update\` to install ${latest}.\n`); return 0; }
 
   console.log(`\n  Updating to ${latest} …\n`);
-  const r = spawnSync("npm", ["install", "-g", `projectinator@${latest}`], { stdio: "inherit" });
+  const r = spawnSync("npm", ["install", "-g", "--prefer-online", `projectinator@${latest}`], { stdio: "inherit" });
   if (r.status !== 0) {
     console.error("\n  npm failed. If it's a permissions error, either fix your npm prefix or re-run with sudo.\n");
     return 1;

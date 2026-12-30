@@ -105,7 +105,9 @@ export async function releaseNotes(version: string): Promise<string[]> {
 export function installGlobal(version: string): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
     let output = "";
-    const child = spawn("npm", ["install", "-g", `projectinator@${version}`], { stdio: ["ignore", "pipe", "pipe"] });
+    // --prefer-online: npm caches package metadata for a few minutes, so right after a
+    // publish a cached copy may not list the new version yet (ETARGET).
+    const child = spawn("npm", ["install", "-g", "--prefer-online", `projectinator@${version}`], { stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", (d) => { output += d; });
     child.stderr.on("data", (d) => { output += d; });
     child.on("error", (e) => resolve({ ok: false, output: e.message }));
