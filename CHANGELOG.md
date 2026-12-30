@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.36.0 — 2026-12-30
+
+### Added
+- **Done when, priority and labels on cards.** On a board, `w` sets acceptance criteria
+  (separate them with `;`), `p` cycles the priority (Must → Should → Could → Won't), and `#` sets
+  labels. The PM now writes criteria and a priority for the tasks it plans.
+  - A task's role builds to its criteria; the Tester and Reviewer check each criterion of the
+    work they cover, and an unmet one counts as a bug.
+  - Must-haves build first among the tasks that are ready. A "won't" task, and anything that
+    waits on it, stays on the board crossed out and isn't built, forecast or counted as left.
+  - The details pane shows all three, the board filter finds them, and every export includes them.
+- **The work behind a card while building.** The pane under the board shows what the selected
+  card's role is saying and doing as it happens. For the Tester, the newest screenshot of the app
+  is drawn in the pane in kitty and Ghostty; elsewhere `o` opens it. `v` switches to the card's
+  details. The board follows the running task until you pick a card.
+
 ## 0.35.0 — 2026-12-30
 
 ### Added

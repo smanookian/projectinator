@@ -8,9 +8,11 @@ import { Box, Text, useInput } from "ink";
 import { C, ROLE_META, useInputActive } from "./components.js";
 import { roleGlyph } from "./icons.js";
 import { Kanban, COLUMNS, byColumn, clock, firstCard, type BoardTask, type Col } from "./Kanban.js";
+import { PRIORITY_LABEL } from "../priority.js";
 
-/** Rows the details pane takes (border 2 + title bar 1 + 4 field rows + 1 prompt row). */
-export const DETAILS_ROWS = 8;
+/** Rows the details pane takes (border 2 + title bar 1 + 4 field rows + labels + done-when +
+ *  1 prompt row). */
+export const DETAILS_ROWS = 10;
 
 /** The card under the cursor after a key, or `undefined` if the key doesn't move it. */
 function moveSelection(tasks: BoardTask[], selectedId: string | undefined, input: string, key: { leftArrow: boolean; rightArrow: boolean; upArrow: boolean; downArrow: boolean; home: boolean; end: boolean }): string | undefined {
@@ -50,13 +52,14 @@ export function TaskDetails({
 }): React.ReactElement {
   const field = (label: string, value: React.ReactNode) => (
     <Box flexShrink={0}>
-      <Box width={9} flexShrink={0}><Text color={C.textMuted}>{label}</Text></Box>
+      <Box width={11} flexShrink={0}><Text color={C.textMuted}>{label}</Text></Box>
       <Box flexShrink={1}>{typeof value === "string" ? <Text color={C.text} wrap="truncate-end">{value}</Text> : value}</Box>
     </Box>
   );
   const t = task;
   const deps = t?.dependsOn ?? [];
-  const status = !t ? "" : t.column === "backlog" ? "in the backlog (> moves it to Ready)"
+  const status = !t ? "" : t.parked && t.status === "pending" ? (t.priority === "wont" ? "won't be built" : "won't be built: waits on a won't task")
+    : t.column === "backlog" ? "in the backlog (> moves it to Ready)"
     : t.column === "notStarted" ? "ready to build"
     : t.status === "running"
     ? `running${t.elapsedSec !== undefined ? ` ${clock(t.elapsedSec)}` : ""}${t.stuck ? " · slow" : ""}`
@@ -81,10 +84,19 @@ export function TaskDetails({
             {field("depends", deps.length ? deps.map((d) => `${d}${doneIds.has(d) ? " ✓" : ""}`).join(", ") : "—")}
           </Box>
           <Box flexDirection="column" flexBasis="50%" flexGrow={1}>
+            {field("priority", t.priority ? (
+              <Text color={t.priority === "must" ? C.warn : t.priority === "wont" ? C.dim : C.text}>{PRIORITY_LABEL[t.priority]}</Text>
+            ) : <Text color={C.textMuted}>—</Text>)}
             {field("model", t.assignee ?? "—")}
             {field("spent", t.cost ? `$${t.cost.toFixed(2)}` : "—")}
             {field("note", t.notes ? `✎ ${t.notes}` : "—")}
           </Box>
+        </Box>
+      ) : null}
+      {t ? (
+        <Box paddingX={1} flexDirection="column" flexShrink={0}>
+          {field("labels", t.labels?.length ? <Text color={C.accent} wrap="truncate-end">{t.labels.map((l) => `#${l}`).join(" ")}</Text> : "—")}
+          {field("done when", t.acceptance?.length ? t.acceptance.join(" · ") : "—")}
         </Box>
       ) : null}
       <Box paddingX={1} flexShrink={0}>{prompt ?? null}</Box>

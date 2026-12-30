@@ -3,6 +3,7 @@
 // budget in; the digest out.
 
 import { completedIds, type BuildState } from "./build-state.js";
+import { parkedIds } from "./priority.js";
 import type { Capability } from "./types.js";
 
 export interface StandupInput {
@@ -63,7 +64,9 @@ export function computeStandup({ state, since, budgetCap, overCap, critical = []
   // Last run per task decides done / failing.
   const lastRun = new Map<string, (typeof state.outcomes)[number]>();
   for (const o of state.outcomes) lastRun.set(o.taskId, o);
+  // "Won't" tasks (and what waits on them) aren't built: neither left to do nor next.
   const done = completedIds(state);
+  const parked = parkedIds(state.tasks);
   const windowSet = new Set(window);
   const finished: StandupTask[] = [];
   for (const [id, o] of lastRun) {
@@ -98,7 +101,7 @@ export function computeStandup({ state, since, budgetCap, overCap, critical = []
   for (const o of window) rounds.set(o.taskId, Math.max(rounds.get(o.taskId) ?? 0, o.round));
   for (const [id, n] of rounds) if (n >= 2) blockers.push({ level: "warn", text: `${id} needed ${n} fix rounds` });
   const spentTotal = state.outcomes.reduce((n, o) => n + o.cost, 0);
-  const left = state.tasks.some((t) => !done.has(t.id));
+  const left = state.tasks.some((t) => !done.has(t.id) && !parked.has(t.id));
   // The budget only matters while there's work left to pay for.
   if (left && budgetCap > 0 && spentTotal >= budgetCap * 0.8) {
     blockers.push({ level: spentTotal >= budgetCap ? "bad" : "warn", text: `Spent ${money(spentTotal)} of the ${money(budgetCap)} cap (${Math.round((spentTotal / budgetCap) * 100)}%)` });
@@ -108,7 +111,7 @@ export function computeStandup({ state, since, budgetCap, overCap, critical = []
 
   const onPath = new Set(critical);
   const next = state.tasks
-    .filter((t) => !done.has(t.id) && (t.dependsOn ?? []).every((d) => done.has(d) || !byId.has(d)) && !failing.some((o) => o.taskId === t.id))
+    .filter((t) => !done.has(t.id) && !parked.has(t.id) && (t.dependsOn ?? []).every((d) => done.has(d) || !byId.has(d)) && !failing.some((o) => o.taskId === t.id))
     .map((t) => ({ id: t.id, title: t.title, capability: t.capability, critical: onPath.has(t.id) }))
     .sort((a, b) => Number(b.critical) - Number(a.critical));
 

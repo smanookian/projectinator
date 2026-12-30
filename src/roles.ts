@@ -37,6 +37,7 @@ import { getModel } from "./models.js";
 import { checkToolCall, refusalFor } from "./guard.js";
 import type { BuildMode } from "./types.js";
 import { addSessionCost } from "./session-cost.js";
+import { toLive, type LiveEntry } from "./live-feed.js";
 import { recordActual } from "./calibration.js";
 import { getLocalModels } from "./local-models.js";
 import { existsSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
@@ -89,6 +90,7 @@ export function buildRolePrompt(task: Task, contextText: string, profile: StackP
     stack,
     "",
     `Task ${task.id}: ${task.title}`,
+    task.acceptance?.length ? `Done when:\n${task.acceptance.map((a) => `- ${a}`).join("\n")}` : "",
     contextText ? `\n${contextText}` : "",
     "",
     task.capability === "test" || task.capability === "review"
@@ -389,6 +391,8 @@ export interface PiExecutorOptions {
   noFallback?: boolean;
   /** `safe` (default) refuses tool calls a build has no business making; `auto` allows all. */
   buildMode?: BuildMode;
+  /** What each task's role is saying and doing as it happens, and the Tester's screenshots. */
+  onLive?: (taskId: string, entry: LiveEntry) => void;
 }
 
 /** A Pi extension that applies the build mode to every tool call, before it executes. Pi has no
@@ -573,6 +577,20 @@ export function makePiExecutor(opts: PiExecutorOptions): RoleExecutor {
     });
 
     const unsub = opts.onEvent ? session.subscribe(opts.onEvent) : undefined;
+    const onLive = opts.onLive;
+    onLive?.(task.id, { kind: "start", round, model: modelId });
+    const unsubLive = onLive
+      ? session.subscribe((ev) => {
+          const entry = toLive(ev);
+          if (entry) onLive(task.id, entry);
+          // After the Tester runs the app, show the newest desktop-width screenshot.
+          if (ev.type === "tool_execution_end" && (ev.toolName === "check_app" || ev.toolName === "interact_app") && checkTool) {
+            const shots = checkTool.screenshots();
+            const shot = shots.filter((p) => p.endsWith("-1280.png")).at(-1) ?? shots.at(-1);
+            if (shot) onLive(task.id, { kind: "shot", path: shot });
+          }
+        })
+      : undefined;
 
     // Per-task limits. Cost is checked on every session event (Pi updates its stats as
     // each assistant turn lands); time by a timer. On breach the session is aborted and
@@ -651,6 +669,7 @@ export function makePiExecutor(opts: PiExecutorOptions): RoleExecutor {
       unsubCost?.();
       addSessionCost(session.getSessionStats().cost); // bill every attempt, aborted or not
       unsub?.();
+      unsubLive?.();
       session.dispose();
     }
   };

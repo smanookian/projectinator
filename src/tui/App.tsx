@@ -29,6 +29,9 @@ import type { ModelUpgrade } from "../model-updates.js";
 import { PlanBoard } from "./PlanBoard.js";
 import { Team, Standup, ListView } from "./panels.js";
 import { StandupView, standupLine } from "./StandupView.js";
+import { LivePane } from "./LivePane.js";
+import { inlineImagesSupported } from "./inline-image.js";
+import { appendLive, EMPTY_FEED, type LiveEntry, type LiveFeed } from "../live-feed.js";
 import { AppFrame } from "./Frame.js";
 import { Sidebar, SIDEBAR_WIDTH, type NavGroup } from "./Sidebar.js";
 import { Settings } from "./Settings.js";
@@ -100,6 +103,7 @@ import { deploy, DEPLOY_META, type DeployTarget } from "./deploy.js";
 import { startStaticServer, CHROMIUM_INSTALL_HINT, type StaticServer } from "../preview.js";
 import type { Capability, Task, TaskOutcome } from "../types.js";
 import { completedIds } from "../build-state.js";
+import { parkedIds } from "../priority.js";
 import { isStuck } from "../stuck.js";
 import { commitDiff } from "../git.js";
 import { ghStatus, githubInfo, publish, openPullRequest, prBody, exportIssues, repoSlug } from "../github.js";
@@ -262,6 +266,18 @@ export default function App(): React.ReactElement {
   const [boardTyping, setBoardTyping] = useState(false); // a board prompt owns the keyboard
   const [reportTyping, setReportTyping] = useState(false); // a field of the export dialog does
   const [liveSel, setLiveSel] = useState<string | undefined>(undefined); // card picked on the live board
+  // What each task's role is doing during this build. Text streams token by token, so the feed
+  // lives in a ref and the screen redraws at most every 150 ms.
+  const liveFeeds = useRef(new Map<string, LiveFeed>());
+  const [, setLiveRev] = useState(0);
+  const liveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onLive = (taskId: string, entry: LiveEntry) => {
+    liveFeeds.current.set(taskId, appendLive(liveFeeds.current.get(taskId) ?? EMPTY_FEED, entry));
+    liveTimer.current ??= setTimeout(() => { liveTimer.current = undefined; setLiveRev((r) => r + 1); }, 150);
+  };
+  useEffect(() => () => clearTimeout(liveTimer.current), []);
+  // While building: the details pane shows the card's live work (v switches to its fields).
+  const [liveView, setLiveView] = useState(true);
 
   // ---- "something newer is out": the app itself (npm) and the models the team runs ----
   const version = currentVersion(projectRoot());
@@ -482,6 +498,12 @@ export default function App(): React.ReactElement {
       if (input === "a") return setSteer({ kind: "add", text: "" });
       if (input === "r") return setSteer({ kind: "remove" });
       if (input === "x") { control.stop(); return; }
+      if (input === "v") return setLiveView((v) => !v);
+      if (input === "o") {
+        const shot = liveFeeds.current.get(liveSel ?? tasks.find((t) => t.status === "running")?.id ?? "")?.shot;
+        if (shot) openInBrowser(shot);
+        return;
+      }
     }
     // Pagers share one key handler; the page size matches the viewer's (frame chrome + 1 slack).
     const pager = phase === "transcript" && transcript ? transcript : phase === "diff" && diffView ? diffView : null;
@@ -633,7 +655,10 @@ export default function App(): React.ReactElement {
       mode === "approval"
         ? () => new Promise<"continue" | "stop">((resolve) => setGate({ resolve }))
         : undefined;
+    liveFeeds.current = new Map();
+    setLiveSel(undefined);
     const handle = startBuild(idea, plan, {
+      onLive,
       concurrency: prefs.concurrency,
       budgetCapUSD: projectCap ?? prefs.budgetCapUSD,
       taskLimits: { timeoutMs: prefs.taskTimeoutMin * 60_000, costCapUSD: prefs.taskCostCapUSD },
@@ -914,8 +939,10 @@ export default function App(): React.ReactElement {
   // The project menu: the Overview page shows it, the command palette searches it.
   const projectMenu = (sel: ProjectInfo): MenuGroup[] => {
     const doneIds = completedIds(sel.state);
-    // Buildable if it was halted OR the backlog has tasks that were never built.
-    const canResume = sel.status === "halted" || sel.state.tasks.some((t) => !doneIds.has(t.id));
+    // Buildable if it was halted OR the backlog has tasks that were never built ("won't" ones aren't built).
+    const parked = parkedIds(sel.state.tasks);
+    const toDo = sel.state.tasks.filter((t) => !doneIds.has(t.id) && !parked.has(t.id)).length;
+    const canResume = sel.status === "halted" || toDo > 0;
     const gh = githubInfo(sel.dir);
     const repo = gh?.url.replace(/^https:\/\/github\.com\//, "");
     // The project keeps the team it started with; offer today's when they differ.
@@ -925,7 +952,7 @@ export default function App(): React.ReactElement {
         { label: "Add to backlog (describe it, the PM plans it)", value: "change" },
         { label: "Board (view · add · reorder · edit)", value: "kanban" },
         { label: "Add a file / image", value: "asset" },
-        ...(canResume ? [{ label: sel.status === "halted" ? "Resume build" : `Build the backlog (${sel.state.tasks.filter((t) => !doneIds.has(t.id)).length} to do)`, value: "resume" }] : []),
+        ...(canResume ? [{ label: sel.status === "halted" ? "Resume build" : `Build the backlog (${toDo} to do)`, value: "resume" }] : []),
       ] },
       { title: "See it", items: [
         { label: "Preview in browser (live server, auto-reload)", value: "preview" },
@@ -1467,6 +1494,7 @@ export default function App(): React.ReactElement {
 
   if (phase === "kanban" && selected) {
     const done = completedIds(selected.state);
+    const parked = parkedIds(selected.state.tasks);
     const costBy = new Map<string, number>();
     const modelBy = new Map<string, string>();
     for (const o of selected.state.outcomes) {
@@ -1481,11 +1509,15 @@ export default function App(): React.ReactElement {
       dependsOn: t.dependsOn,
       difficulty: t.difficulty,
       notes: t.notes,
+      acceptance: t.acceptance,
+      priority: t.priority,
+      labels: t.labels,
+      parked: parked.has(t.id),
       status: done.has(t.id) ? "done" : "pending",
       cost: costBy.get(t.id),
       assignee: modelBy.has(t.id) ? modelLabel(modelBy.get(t.id)!) : undefined,
     }));
-    const canBuild = selected.status === "halted" || selected.state.tasks.some((t) => !done.has(t.id));
+    const canBuild = selected.status === "halted" || selected.state.tasks.some((t) => !done.has(t.id) && !parked.has(t.id));
     return (
       <Box flexDirection="column">
         {showSidebar ? null : <Text bold color={C.text} wrap="truncate-end">{selected.idea}</Text>}
@@ -1502,7 +1534,7 @@ export default function App(): React.ReactElement {
               saveProjectTasks(selected.dir, next);
               reselect(selected.dir);
             }}
-            footer="n note · E epic · D depends · c role · f difficulty · K/J move · b build · ? all keys"
+            footer="p priority · w done when · # labels · n note · E epic · D depends · c role · f difficulty · b build · ? all keys"
             onKey={(input) => {
               if (input !== "b") return false;
               if (!canBuild) return "Everything on this board is built. Add a task with a.";
@@ -2412,7 +2444,7 @@ export default function App(): React.ReactElement {
   if (phase === "building") {
     const running = tasks.filter((t) => t.status === "running").length;
     const allTasks = [...(plan?.tasks ?? []), ...extraTasks];
-    const metaById = new Map(allTasks.map((t) => [t.id, { deps: t.dependsOn ?? [], epic: t.epic, notes: t.notes, difficulty: t.difficulty }]));
+    const metaById = new Map(allTasks.map((t) => [t.id, { deps: t.dependsOn ?? [], epic: t.epic, notes: t.notes, difficulty: t.difficulty, acceptance: t.acceptance, priority: t.priority, labels: t.labels }]));
     const timeoutMs = getPrefs().taskTimeoutMin * 60_000;
     const board: BoardTask[] = tasks.map((t) => {
       const meta = metaById.get(t.id);
@@ -2424,6 +2456,9 @@ export default function App(): React.ReactElement {
         epic: meta?.epic,
         dependsOn: meta?.deps,
         notes: meta?.notes,
+        acceptance: meta?.acceptance,
+        priority: meta?.priority,
+        labels: meta?.labels,
         difficulty: meta?.difficulty,
         status: t.status,
         cost: t.cost,
@@ -2434,8 +2469,13 @@ export default function App(): React.ReactElement {
       };
     });
     const slow = board.filter((b) => b.stuck).length;
-    // The details pane needs ~8 rows: only on a tall terminal, and not while a prompt is open.
+    // The details pane needs ~10 rows: only on a tall terminal, and not while a prompt is open.
     const showDetails = termRows >= 30 && !gate && !steer;
+    // The live pane takes the details pane's place and grows into half of what's left.
+    const showLive = showDetails && liveView;
+    const liveRows = Math.max(DETAILS_ROWS, Math.floor((termRows - 12) / 2));
+    // Until you pick a card, the board follows the task that's running.
+    const liveId = liveSel ?? board.find((b) => b.status === "running")?.id;
     return (
       <Box flexDirection="column">
         <Box>
@@ -2526,13 +2566,22 @@ export default function App(): React.ReactElement {
               standup line and any open prompt. */}
           <TaskBoard
             tasks={board}
-            selectedId={liveSel}
+            selectedId={liveId}
             onSelect={setLiveSel}
-            showDetails={showDetails}
-            hints="p pause · a add · r remove · x stop"
+            showDetails={showDetails && !showLive}
+            hints="v live · p pause · a add · r remove · x stop"
             navDisabled={!!(gate || steer)}
-            maxPerCol={Math.max(1, termRows - 8 - (termRows >= 30 ? 2 : 0) - (gate || steer ? 9 : 0) - (showDetails ? DETAILS_ROWS : 0))}
+            maxPerCol={Math.max(1, termRows - 8 - (termRows >= 30 ? 2 : 0) - (gate || steer ? 9 : 0) - (showLive ? liveRows : showDetails ? DETAILS_ROWS : 0))}
           />
+          {showLive ? (
+            <LivePane
+              task={board.find((b) => b.id === liveId)}
+              feed={liveId ? liveFeeds.current.get(liveId) : undefined}
+              height={liveRows}
+              width={termCols}
+              images={inlineImagesSupported()}
+            />
+          ) : null}
         </Box>
         {termRows >= 30 ? (
           <Box marginTop={1}>

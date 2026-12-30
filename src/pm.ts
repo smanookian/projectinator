@@ -16,6 +16,7 @@ import {
 import { Type, type Static } from "typebox";
 import type { Backend, Capability, Difficulty, Provider, ReviewPolicy, Task } from "./types.js";
 import { estimateTokens } from "./estimate.js";
+import { cleanCriteria, coercePriority } from "./priority.js";
 import { findEntry } from "./registry.js";
 import { piRuntime, resolvePiModel } from "./executor.js";
 import { addSessionCost } from "./session-cost.js";
@@ -34,6 +35,10 @@ const TaskSchema = Type.Object(
     dependsOn: Type.Optional(Type.Array(Type.String(), { description: "task ids that must finish first" })),
     epic: Type.Optional(Type.String({ description: "optional grouping label" })),
     story: Type.Optional(Type.String({ description: "optional grouping label" })),
+    // Unknown, not typed: a model that sends one string for the list, or a number for the
+    // priority, would otherwise fail the whole call. Cleaned up in flattenBacklog.
+    acceptance: Type.Optional(Type.Unknown({ description: "array of 1-4 short, checkable 'done when' statements" })),
+    priority: Type.Optional(Type.Unknown({ description: "MoSCoW: must | should | could" })),
   },
   { additionalProperties: true },
 );
@@ -107,6 +112,9 @@ export function pmSystemPrompt(scope: Scope = "full"): string {
     "- tagged with a difficulty: trivial | low | medium | high (how hard the thinking is)",
     "Optional per task: dependsOn (ids that must finish first, e.g. code depends on design),",
     "and epic/story labels for grouping. Use ids like T-01, unique across the list.",
+    "For each design and code task, give acceptance: 1-4 short statements a tester can check by",
+    "using the app (e.g. \"pressing Enter adds the item to the list\"), not how to build it.",
+    "Give each task a priority: must (the core flow the user asked for), should, or could (nice to have).",
     "Order matters: a design task should precede the code task that implements it; tests come after code.",
     "",
     "CRITICAL: You have exactly ONE tool — submit_backlog — and you MUST call it with a",
@@ -195,6 +203,8 @@ export function flattenBacklog(backlog: Backlog): Task[] {
   return backlog.tasks.map((t) => {
     const capability = coerceCap(t.capability);
     const difficulty = coerceDiff(t.difficulty);
+    const acceptance = cleanCriteria(t.acceptance);
+    const priority = coercePriority(t.priority);
     return {
       id: t.id,
       title: t.title,
@@ -203,6 +213,9 @@ export function flattenBacklog(backlog: Backlog): Task[] {
       dependsOn: t.dependsOn ?? [],
       epic: t.epic,
       story: t.story,
+      ...(acceptance ? { acceptance } : {}),
+      // The PM never parks work: "won't" is the user's call.
+      ...(priority && priority !== "wont" ? { priority } : {}),
       estTokens: estimateTokens(capability, difficulty),
     };
   });

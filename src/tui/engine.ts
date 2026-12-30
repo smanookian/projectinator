@@ -30,6 +30,8 @@ import { computeBreakdown, type CostBreakdown } from "../breakdown.js";
 import { computeCycleTime, computeQuality, type CycleTime, type Quality } from "../quality.js";
 import { computeCriticalPath, type CriticalPath } from "../critical-path.js";
 import { computeStandup, type Standup } from "../standup.js";
+import { PRIORITY_LABEL, parkedIds } from "../priority.js";
+import type { LiveEntry } from "../live-feed.js";
 import { expectedDurationMs } from "../calibration.js";
 import type { Candidate } from "../bakeoff.js";
 import { narrateRetro } from "../narrate.js";
@@ -567,7 +569,10 @@ export function exportProject(dir: string): { md: string; csv: string } {
       const mark = done.has(t.id) ? "x" : " ";
       const c = cost.has(t.id) ? ` — $${cost.get(t.id)!.toFixed(2)}` : "";
       const dep = (t.dependsOn ?? []).length ? ` _(after ${(t.dependsOn ?? []).join(", ")})_` : "";
-      md.push(`- [${mark}] \`${t.id}\` **${t.capability}/${t.difficulty}** — ${t.title}${c}${dep}`);
+      const prio = t.priority ? ` · ${PRIORITY_LABEL[t.priority]}` : "";
+      const tags = t.labels?.length ? ` ${t.labels.map((l) => `\`#${l}\``).join(" ")}` : "";
+      md.push(`- [${mark}] \`${t.id}\` **${t.capability}/${t.difficulty}${prio}** — ${t.title}${c}${dep}${tags}`);
+      if (t.acceptance?.length) md.push(`  - Done when:`, ...t.acceptance.map((a) => `    - ${a}`));
       if (t.notes) md.push(`  - ✎ ${t.notes}`);
     }
     md.push("");
@@ -575,7 +580,7 @@ export function exportProject(dir: string): { md: string; csv: string } {
 
   const esc = (s: string) => `"${String(s).replace(/"/g, '""')}"`;
   const csv = [
-    "id,epic,capability,difficulty,status,cost,dependsOn,title,notes",
+    "id,epic,capability,difficulty,status,cost,dependsOn,title,notes,priority,labels,acceptance",
     ...state.tasks.map((t) =>
       [
         t.id,
@@ -587,6 +592,9 @@ export function exportProject(dir: string): { md: string; csv: string } {
         esc((t.dependsOn ?? []).join(" ")),
         esc(t.title),
         esc(t.notes ?? ""),
+        t.priority ? PRIORITY_LABEL[t.priority] : "",
+        esc((t.labels ?? []).join(" ")),
+        esc((t.acceptance ?? []).join("; ")),
       ].join(","),
     ),
   ].join("\n");
@@ -615,17 +623,20 @@ const csvEsc = (s: string) => `"${String(s).replace(/"/g, '""')}"`;
 export function exportJira(dir: string): string {
   const { state, done, cost } = projectRows(dir);
   const epics = [...new Set(state.tasks.map((t) => t.epic || "General"))];
-  const header = "Issue Type,Summary,Epic Name,Epic Link,Status,Labels,Description";
+  const header = "Issue Type,Summary,Epic Name,Epic Link,Status,Labels,Priority,Description";
   const rows: string[] = [header];
   // Epic rows first so Epic Link resolves by name on import.
   for (const e of epics) {
-    rows.push(["Epic", csvEsc(e), csvEsc(e), "", "To Do", "projectinator", ""].join(","));
+    rows.push(["Epic", csvEsc(e), csvEsc(e), "", "To Do", "projectinator", "", ""].join(","));
   }
   for (const t of state.tasks) {
     const epic = t.epic || "General";
     const deps = (t.dependsOn ?? []).length ? `Depends on: ${(t.dependsOn ?? []).join(", ")}. ` : "";
     const c = cost.has(t.id) ? `Cost: $${cost.get(t.id)!.toFixed(2)}. ` : "";
-    const desc = `${deps}${c}[${t.id}]`;
+    const criteria = t.acceptance?.length ? `Done when: ${t.acceptance.join("; ")}. ` : "";
+    const desc = `${criteria}${deps}${c}[${t.id}]`;
+    // Jira's own priorities: Must → Highest, Should → High, Could → Medium, Won't → Lowest.
+    const jiraPriority = t.priority ? { must: "Highest", should: "High", could: "Medium", wont: "Lowest" }[t.priority] : "";
     rows.push(
       [
         "Task",
@@ -633,7 +644,8 @@ export function exportJira(dir: string): string {
         "",
         csvEsc(epic),
         done.has(t.id) ? "Done" : "To Do",
-        csvEsc(`${t.capability} ${t.difficulty}`),
+        csvEsc([t.capability, t.difficulty, ...(t.labels ?? [])].join(" ")),
+        jiraPriority,
         csvEsc(desc),
       ].join(","),
     );
@@ -654,12 +666,13 @@ export function exportTrello(dir: string): string {
     const deps = (t.dependsOn ?? []).length ? `Depends on: ${(t.dependsOn ?? []).join(", ")}. ` : "";
     const c = cost.has(t.id) ? `Cost: $${cost.get(t.id)!.toFixed(2)}. ` : "";
     const name = `${done.has(t.id) ? "✓ " : ""}${t.title}`;
+    const criteria = t.acceptance?.length ? `Done when: ${t.acceptance.join("; ")}. ` : "";
     rows.push(
       [
         csvEsc(epic),
         csvEsc(name),
-        csvEsc(`${deps}${c}[${t.id}]`),
-        csvEsc(`${t.capability},${t.difficulty},${done.has(t.id) ? "done" : "todo"}`),
+        csvEsc(`${criteria}${deps}${c}[${t.id}]`),
+        csvEsc([t.capability, t.difficulty, done.has(t.id) ? "done" : "todo", ...(t.priority ? [PRIORITY_LABEL[t.priority]] : []), ...(t.labels ?? [])].join(",")),
       ].join(","),
     );
   }
@@ -732,7 +745,9 @@ export function projectReports(dir: string): ProjectReports | null {
   const runs = ended.reduce((n, s) => n + s.outcomeEnd! - s.outcomeStart, 0);
   const perRun = runs ? ended.reduce((n, s) => n + s.endedAt! - s.startedAt, 0) / runs : undefined;
   const msOf = (c: Capability) => median(history.filter((h) => h.capability === c && h.ms).map((h) => h.ms!)) ?? median(history.filter((h) => h.ms).map((h) => h.ms!)) ?? perRun;
-  const remaining: ForecastTask[] = state.tasks.filter((t) => !done.has(t.id)).map((t) => {
+  // "Won't" tasks (and what waits on them) aren't built, so they're not in what's left.
+  const parked = parkedIds(state.tasks);
+  const remaining: ForecastTask[] = state.tasks.filter((t) => !done.has(t.id) && !parked.has(t.id)).map((t) => {
     const e = estimate(t);
     return { id: t.id, capability: t.capability, dependsOn: t.dependsOn, estCost: e.estCost, estMs: e.estMs ?? msOf(t.capability) };
   });
@@ -1110,6 +1125,8 @@ export function startBuild(
     stack?: StackProfileId;
     /** Independent code tasks build in parallel git worktrees (merged back per task). */
     parallelCode?: boolean;
+    /** Each task's role as it works: streamed text, tool calls, the Tester's screenshots. */
+    onLive?: (taskId: string, entry: LiveEntry) => void;
   },
 ): RunHandle {
   // A fresh build must never land on an existing project's folder. Building the same idea twice
@@ -1137,7 +1154,7 @@ export function startBuild(
   if (!prior && opts.stack) state.stack = opts.stack;
   const profile = state.allowInstallScripts ? profileWithScripts(PROFILES[state.stack ?? "static"]) : PROFILES[state.stack ?? "static"];
 
-  const executor = makePiExecutor({ workspace, backend: "api", profile, buildMode: getPrefs().buildMode });
+  const executor = makePiExecutor({ workspace, backend: "api", profile, buildMode: getPrefs().buildMode, onLive: opts.onLive });
   const policy = { ...DEFAULT_POLICY, backendMode: "api" as const, budgetCapUSD: opts.budgetCapUSD, taskLimits: opts.taskLimits };
 
   // Version the workspace: init a repo, then commit after each finished task.

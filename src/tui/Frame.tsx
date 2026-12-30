@@ -41,7 +41,7 @@ const PHASE_HINTS: Record<string, string> = {
   transcript: `${PAGER} · ←/→ next run · 1-9 open a screenshot`,
   diff: PAGER,
   board: "←→↑↓ pick · > Ready · < Backlog · Enter build · e edit · Esc back",
-  building: "p pause · a add · r remove · x stop · ←→↑↓ pick a card",
+  building: "p pause · a add · r remove · x stop · v live/details · o screenshot · ←→↑↓ pick a card",
 };
 
 /** A short, human label for the current phase — shown faintly in the status bar. */

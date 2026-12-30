@@ -97,7 +97,17 @@ export interface Task {
   dependsOn?: string[];
   /** Human-only annotation shown on the board. Never sent to any model. */
   notes?: string;
+  /** "Done when": short, checkable statements. The task's own role builds to them, and the
+   *  Tester and Reviewer of the work that depends on it check each one. */
+  acceptance?: string[];
+  /** MoSCoW. Must/should/could set the build order among tasks that are ready; won't is not
+   *  built (nor is anything that depends on it). Unset counts as should. */
+  priority?: Priority;
+  /** Free tags for grouping and filtering (e.g. "ui", "mobile"). */
+  labels?: string[];
 }
+
+export type Priority = "must" | "should" | "could" | "wont";
 
 // ---------------------------------------------------------------------------
 // Policy — the user's knobs.

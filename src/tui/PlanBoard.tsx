@@ -11,6 +11,7 @@ import { C } from "./components.js";
 import { EditBoard } from "./EditBoard.js";
 import type { BoardTask } from "./Kanban.js";
 import { cleanDeps } from "./engine.js";
+import { parkedIds } from "../priority.js";
 
 /** Plan-board keys on top of the shared edit keys, for the help screen. */
 export const PLAN_KEYS: { keys: string; label: string }[] = [
@@ -41,7 +42,8 @@ export function PlanBoard({
   const [busy, setBusy] = useState(""); // epic being broken down
   const [failed, setFailed] = useState(false);
 
-  const view: BoardTask[] = tasks.map((t) => ({ ...t, status: "pending", column: ready.has(t.id) ? "notStarted" : "backlog" }));
+  const parked = parkedIds(tasks);
+  const view: BoardTask[] = tasks.map((t) => ({ ...t, status: "pending", parked: parked.has(t.id), column: ready.has(t.id) ? "notStarted" : "backlog" }));
 
   const breakdown = async (epic: string) => {
     if (!onBreakdown || busy) return;

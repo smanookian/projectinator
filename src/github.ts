@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { BuildState } from "./build-state.js";
 import { loadState, saveState, completedIds } from "./build-state.js";
+import { PRIORITY_LABEL } from "./priority.js";
 import { checkoutNewBranch, currentBranch, push, remoteUrl, commitsAhead, isRepo } from "./git.js";
 
 export interface CmdOut { ok: boolean; out: string }
@@ -177,7 +178,8 @@ export function exportIssues(
     if (!labels.has(label)) { run(["label", "create", label, "--force", "--color", "e0a72d"], dir); labels.add(label); }
     const body = [
       `**Role:** ${t.capability} · **Difficulty:** ${t.difficulty}${t.dependsOn?.length ? ` · **After:** ${t.dependsOn.join(", ")}` : ""}`,
-      `**Status:** ${done.has(t.id) ? "done" : "todo"}`,
+      `**Status:** ${done.has(t.id) ? "done" : "todo"}${t.priority ? ` · **Priority:** ${PRIORITY_LABEL[t.priority]}` : ""}${t.labels?.length ? ` · **Labels:** ${t.labels.join(", ")}` : ""}`,
+      ...(t.acceptance?.length ? ["", "**Done when:**", ...t.acceptance.map((a) => `- [${done.has(t.id) ? "x" : " "}] ${a}`)] : []),
       ...(t.notes ? ["", `> ${t.notes}`] : []),
       "", "_Exported from Projectinator._",
     ].join("\n");

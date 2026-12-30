@@ -5,7 +5,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
-import type { Capability, Difficulty } from "../types.js";
+import type { Capability, Difficulty, Priority } from "../types.js";
 import { C, useInputActive } from "./components.js";
 import { roleGlyph } from "./icons.js";
 
@@ -23,6 +23,11 @@ export interface BoardTask {
   assignee?: string;
   /** Human annotation from the board. */
   notes?: string;
+  acceptance?: string[];
+  priority?: Priority;
+  labels?: string[];
+  /** Won't be built: it's "won't", or waits on one. */
+  parked?: boolean;
   /** For running tasks: seconds since it started, and whether it's over its expected time. */
   elapsedSec?: number;
   stuck?: boolean;
@@ -95,8 +100,9 @@ function MiniCard({ t, sel, active, marker }: { t: BoardTask; sel: boolean; acti
         {running ? <Text color={C.info}><Spinner type="dots" /></Text> : t.status === "failed" ? <Text color={C.bad}>✗</Text> : <Text color={C.text}>{roleGlyph(t.capability)}</Text>}
       </Box>
       <Box flexShrink={0} marginRight={1}><Text color={C.dim}>{t.id}</Text></Box>
+      {t.priority === "must" ? <Box flexShrink={0} marginRight={1}><Text color={C.warn} bold>!</Text></Box> : null}
       <Box flexShrink={1} flexGrow={1}>
-        <Text color={running ? C.info : on ? C.selectionFg : C.text} bold={on} wrap="truncate-end">{t.title}</Text>
+        <Text color={running ? C.info : t.parked ? C.dim : on ? C.selectionFg : C.text} bold={on} strikethrough={t.parked} wrap="truncate-end">{t.title}</Text>
       </Box>
       {running && t.elapsedSec !== undefined ? <Box flexShrink={0} marginLeft={1}><Text color={t.stuck ? C.warn : C.dim}>{clock(t.elapsedSec)}{t.stuck ? " slow" : ""}</Text></Box> : null}
       {t.verdict ? <Box flexShrink={0} marginLeft={1}><Text color={t.verdict === "FAIL" ? C.bad : t.verdict === "PASS*" ? C.warn : C.good}>{t.verdict}</Text></Box> : null}

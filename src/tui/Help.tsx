@@ -37,7 +37,9 @@ export const KEY_GROUPS: { title: string; keys: { keys: string; label: string }[
   { title: "Board", keys: [...BOARD_KEYS, { keys: "b", label: "build the backlog (project board)" }] },
   { title: "Plan board (before a build)", keys: PLAN_KEYS },
   { title: "While building", keys: [
-    { keys: "←→ ↑↓ / h l j k", label: "pick a card (details below the board)" },
+    { keys: "←→ ↑↓ / h l j k", label: "pick a card (its live work below the board)" },
+    { keys: "v", label: "live work ⇄ the card's details" },
+    { keys: "o", label: "open the Tester's newest screenshot" },
     { keys: "p", label: "pause / resume" },
     { keys: "a", label: "add work (the PM plans it)" },
     { keys: "r", label: "remove a task that hasn't started" },

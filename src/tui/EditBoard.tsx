@@ -11,17 +11,20 @@ import { C, ROLE_META, TextField, useInputActive } from "./components.js";
 import { TaskBoard } from "./TaskBoard.js";
 import { byColumn, columnOf, firstCard, type BoardTask, type Col } from "./Kanban.js";
 import { estimateTokens } from "../estimate.js";
+import { PRIORITIES, PRIORITY_LABEL, cleanCriteria, cleanLabels } from "../priority.js";
 
 const CAPS: Capability[] = ["plan", "design", "code", "review", "test", "ops"];
 const DIFFS: Difficulty[] = ["trivial", "low", "medium", "high"];
 
-type Prompt = { kind: "title" | "epic" | "deps" | "notes" | "filter" | "add"; draft: string };
+type Prompt = { kind: "title" | "epic" | "deps" | "notes" | "acceptance" | "labels" | "filter" | "add"; draft: string };
 
 const LABEL: Record<Prompt["kind"], string> = {
   title: "Title",
   epic: "Epic",
   deps: "Depends on (ids)",
   notes: "Note (yours only, never sent to the model)",
+  acceptance: "Done when (separate with ;)",
+  labels: "Labels (space or comma)",
   add: "New task",
   filter: "Filter",
 };
@@ -34,9 +37,9 @@ interface Change {
 }
 const UNDO_DEPTH = 50;
 
-/** Cards matching every word of `query` (in the id, title, epic, role, difficulty, status or
- *  note). Each card keeps the column it has on the whole board: a card whose dependency is
- *  filtered out still sits in Backlog. */
+/** Cards matching every word of `query` (in the id, title, epic, role, difficulty, status,
+ *  priority, labels, criteria or note). Each card keeps the column it has on the whole board: a
+ *  card whose dependency is filtered out still sits in Backlog. */
 export function filterCards(view: BoardTask[], query: string): BoardTask[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return view;
@@ -44,7 +47,10 @@ export function filterCards(view: BoardTask[], query: string): BoardTask[] {
   return view
     .map((t) => ({ ...t, column: columnOf(t, done) }))
     .filter((t) => {
-      const text = [t.id, t.title, t.epic, ROLE_META[t.capability].label, t.difficulty, t.status, t.notes].filter(Boolean).join(" ").toLowerCase();
+      const text = [
+        t.id, t.title, t.epic, ROLE_META[t.capability].label, t.difficulty, t.status, t.notes,
+        t.priority ? PRIORITY_LABEL[t.priority] : "", ...(t.labels ?? []).map((l) => `#${l}`), ...(t.acceptance ?? []),
+      ].filter(Boolean).join(" ").toLowerCase();
       return words.every((w) => text.includes(w));
     });
 }
@@ -58,6 +64,9 @@ export const BOARD_KEYS: { keys: string; label: string }[] = [
   { keys: "d", label: "delete (u brings it back)" },
   { keys: "u", label: "undo the last change" },
   { keys: "n", label: "note" },
+  { keys: "p", label: "priority: must → should → could → won't" },
+  { keys: "w", label: "done when (acceptance criteria)" },
+  { keys: "#", label: "labels" },
   { keys: "E", label: "epic" },
   { keys: "D", label: "depends on" },
   { keys: "c / f", label: "next role / next difficulty" },
@@ -179,6 +188,8 @@ export function EditBoard({
       if (p.kind === "title") update(selected.id, { title: text || selected.title }, "title");
       else if (p.kind === "epic") update(selected.id, { epic: text || selected.epic }, "epic");
       else if (p.kind === "notes") update(selected.id, { notes: text || undefined }, "note");
+      else if (p.kind === "acceptance") update(selected.id, { acceptance: cleanCriteria(text) }, "done when");
+      else if (p.kind === "labels") update(selected.id, { labels: cleanLabels(text) }, "labels");
       else if (p.kind === "deps") {
         const ids = new Set(tasks.map((t) => t.id));
         const deps = text.split(/[\s,]+/).filter((d) => d && d !== selected.id && ids.has(d));
@@ -220,9 +231,16 @@ export function EditBoard({
     if (input === "J") return reorder(1);
     if (input === "n") return setPrompt({ kind: "notes", draft: selected.notes ?? "" });
     if (input === "E") return setPrompt({ kind: "epic", draft: selected.epic || "General" });
-    if (locked && (input === "e" || input === "D" || input === "c" || input === "f" || input === "d")) {
-      setMessage(`${selected.id} is already built — only its epic (E) and note (n) can change.`);
+    if (input === "#") return setPrompt({ kind: "labels", draft: (selected.labels ?? []).join(" ") });
+    if (locked && input.length === 1 && "eDcfdpw".includes(input)) {
+      setMessage(`${selected.id} is already built — only its epic (E), labels (#) and note (n) can change.`);
       return;
+    }
+    if (input === "w") return setPrompt({ kind: "acceptance", draft: (selected.acceptance ?? []).join("; ") });
+    if (input === "p") {
+      // Unset → must → should → could → won't → unset.
+      const next = selected.priority ? PRIORITIES[PRIORITIES.indexOf(selected.priority) + 1] : PRIORITIES[0];
+      return update(selected.id, { priority: next }, "priority");
     }
     if (input === "e") setPrompt({ kind: "title", draft: selected.title });
     else if (input === "D") setPrompt({ kind: "deps", draft: (selected.dependsOn ?? []).join(" ") });

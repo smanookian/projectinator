@@ -19,6 +19,7 @@ import {
 } from "./types.js";
 import { route } from "./router.js";
 import { REGISTRY } from "./registry.js";
+import { byPriority, parkedIds } from "./priority.js";
 
 /** Order tasks so every task comes after its dependencies. Throws on a cycle. */
 export function toposort(tasks: Task[]): Task[] {
@@ -138,8 +139,35 @@ export interface RunResult {
   haltReason?: string;
 }
 
-/** Build handoff text from a task's dependency outcomes. */
-function gatherContext(task: Task, outcomes: Map<string, TaskOutcome>): string {
+/** The acceptance criteria a Tester or Reviewer checks: those of every task it depends on,
+ *  directly or through others (a test waits on reviews, which wait on the code). */
+function criteriaToCheck(task: Task, byId: Map<string, Task>): string {
+  if (task.capability !== "test" && task.capability !== "review") return "";
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  const visit = (id: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const t = byId.get(id);
+    if (!t) return;
+    for (const d of t.dependsOn ?? []) visit(d);
+    if (t.acceptance?.length) lines.push(`${t.id} ${t.title}:`, ...t.acceptance.map((a) => `- ${a}`));
+  };
+  for (const d of task.dependsOn ?? []) visit(d);
+  return lines.length
+    ? `Acceptance criteria to check. Check each one; an unmet criterion is a bug (say which task and criterion):\n${lines.join("\n")}`
+    : "";
+}
+
+/** Build handoff text from a task's dependency outcomes, plus the criteria a Tester or
+ *  Reviewer must check. */
+function gatherContext(task: Task, outcomes: Map<string, TaskOutcome>, byId: Map<string, Task>): string {
+  const criteria = criteriaToCheck(task, byId);
+  const upstream = upstreamContext(task, outcomes);
+  return [upstream, criteria].filter(Boolean).join("\n\n");
+}
+
+function upstreamContext(task: Task, outcomes: Map<string, TaskOutcome>): string {
   const deps = task.dependsOn ?? [];
   if (deps.length === 0) return "";
   const parts: string[] = [];
@@ -198,7 +226,7 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
   const runOne = async (task: Task, round: number, contextOverride?: string, tierBump = 0, workspace?: string): Promise<TaskOutcome> => {
     const decision = route(task, { policy, registry, runningTotalBefore: running, tierBump });
     emit({ type: "task_start", task, round, provider: decision.provider, modelId: decision.model.id });
-    const contextText = contextOverride ?? gatherContext(task, outcomes);
+    const contextText = contextOverride ?? gatherContext(task, outcomes, byId);
     const meta = { taskId: task.id, capability: task.capability, provider: decision.provider, modelId: decision.model.id, round };
     const startedAt = Date.now();
     let outcome: TaskOutcome;
@@ -249,7 +277,7 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
       if (!m.ok) {
         emit({ type: "merge_conflict", taskId: task.id, conflicts: m.conflicts });
         outcomes.delete(task.id); // the worktree result is gone; the serial rerun is the real one
-        outcome = await runOne(task, 0, `${gatherContext(task, outcomes)}\n\nNote: a parallel task changed ${m.conflicts.join(", ")} while you were working; you are now building on the merged files. Re-do this task against what is on disk.`);
+        outcome = await runOne(task, 0, `${gatherContext(task, outcomes, byId)}\n\nNote: a parallel task changed ${m.conflicts.join(", ")} while you were working; you are now building on the merged files. Re-do this task against what is on disk.`);
       }
     } else {
       outcome = await runOne(task, 0);
@@ -302,7 +330,7 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
         const bugs = outcome.verdict!.bugs;
         emit({ type: "escalate", taskId: designDep.id, rung: "respec", forTask: task.id, detail: `${bugs.length} bug(s) survived ${round - 1} fix round(s)` });
         const respec = [
-          gatherContext(designDep, outcomes),
+          gatherContext(designDep, outcomes, byId),
           `Your earlier spec was implemented, but ${round - 1} round(s) of fixes could not clear these problems found by the ${task.capability === "review" ? "reviewer" : "tester"}:`,
           ...bugs.map((b) => `- [${b.severity}]${b.file ? ` (${b.file})` : ""} ${b.description}`),
           "Rewrite the spec so a developer cannot get these wrong: be concrete about the exact files, element ids, text, and behaviour involved; simplify anything ambiguous. Output the full revised spec.",
@@ -311,7 +339,7 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
           emit({ type: "test_failed", taskId: task.id, bugs: bugs.length, round });
           // The revised spec must reach the developer: rebuild the upstream context from the
           // designer's new output instead of the bare bug list the earlier rounds use.
-          await devFix((dep) => `${gatherContext(dep, outcomes)}\n\n${bugReport(bugs)}\n\nThe design spec was revised because of these problems — follow the spec above exactly.`);
+          await devFix((dep) => `${gatherContext(dep, outcomes, byId)}\n\n${bugReport(bugs)}\n\nThe design spec was revised because of these problems — follow the spec above exactly.`);
         }
       }
 
@@ -355,7 +383,9 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
   // Independent tasks (deps satisfied) run concurrently up to `concurrency`. A budget
   // reservation on in-flight estimates prevents launches that could cross the cap.
   // Steering (pause / inject / remove / stop) is applied at the top of every pass.
-  const remaining = new Set(ordered.filter((t) => !wasDone.has(t.id)).map((t) => t.id));
+  // "Won't" tasks and what depends on them stay on the board but aren't built.
+  const parked = parkedIds(ordered);
+  const remaining = new Set(ordered.filter((t) => !wasDone.has(t.id) && !parked.has(t.id)).map((t) => t.id));
   for (const id of wasDone) emit({ type: "task_skipped", taskId: id });
 
   const inFlight = new Map<string, Promise<void>>();
@@ -365,8 +395,9 @@ export async function runBacklog(tasks: Task[], opts: RunOptions): Promise<RunRe
   let pausedAnnounced = false;
 
   const depsSatisfied = (t: Task) => (t.dependsOn ?? []).every((d) => !remaining.has(d));
+  // Among the tasks that can start, must before should before could (board order within each).
   const readyTasks = () =>
-    ordered.filter((t) => remaining.has(t.id) && !inFlight.has(t.id) && depsSatisfied(t));
+    byPriority(ordered).filter((t) => remaining.has(t.id) && !inFlight.has(t.id) && depsSatisfied(t));
 
   const applySteering = () => {
     const queue = [...pending.splice(0), ...(control?._queue.splice(0) ?? [])];

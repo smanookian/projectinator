@@ -142,6 +142,8 @@ every feature the idea asked for. Each opens by double-clicking `index.html`; no
 | 💾 **Templates** | Save a project's brief as a reusable template; import/share as a file. |
 | ⛔ **Task limits** | Per-task timeout and cost ceiling (Settings → Preferences). A runaway task is aborted, billed for what it spent, and the build halts — resumable. |
 | ✎ **Task notes** | Annotate any task on the board (`n`). Yours only — never sent to a model; included in exports. |
+| ✅ **Done when, priority, labels** | Each card can carry acceptance criteria (`w`), a MoSCoW priority (`p`) and labels (`#`). The PM writes criteria and a priority for the tasks it plans. A task's role builds to its criteria, and the Tester and Reviewer check every criterion of the work they cover; an unmet one is a bug. Must-haves build first among tasks that are ready; a "won't" task, and anything that waits on it, stays on the board unbuilt. All three go into the exports (Markdown, CSV, Jira, Trello, GitHub issues), and the board filter finds them. |
+| 📺 **Work behind a card** | While a build runs, the pane under the board shows what the selected card's role is saying and doing, as it happens: its text, each file it writes, each command it runs. For the Tester, the newest screenshot of the app is drawn right there in kitty and Ghostty (elsewhere `o` opens it). `v` switches to the card's details. |
 | 📥 **Import a folder** | Bring an existing site or prototype in as a project; the PM plans changes against its real files. |
 | 🔌 **MCP server** | `projectinator mcp` — other agents plan, build, watch and steer through six tools. |
 | ⚔️ **Bake-off** | One task across your whole roster (cross-provider + local). Code bake-offs are scored by the real Tester; ★ quality/$ frontier. |
